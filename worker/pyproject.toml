@@ -1,0 +1,12 @@
+[project]
+name = "diet-telegram-notifier"
+version = "0.1.0"
+description = "식단 앱 텔레그램 알림 발송기 (Cloudflare Python Workers)"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "workers-py",
+    "workers-runtime-sdk",
+]

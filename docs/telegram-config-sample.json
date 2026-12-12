@@ -1,0 +1,94 @@
+{
+  "v": 1,
+  "targetKcal": 1910,
+  "waterGoalMl": 2600,
+  "schedule": {
+    "wake": "07:00",
+    "lunchByMonth": [
+      "11:30",
+      "12:00",
+      "12:40",
+      "12:00",
+      "11:30",
+      "12:00",
+      "11:30",
+      "12:00",
+      "11:30",
+      "12:00",
+      "11:30",
+      "12:00"
+    ],
+    "dinner": "19:00",
+    "bed": "24:00",
+    "water": [
+      "09:30",
+      "11:00",
+      "14:00",
+      "15:30",
+      "17:00",
+      "21:00"
+    ],
+    "workdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "dislikes": [
+    "고등어",
+    "계란"
+  ],
+  "customMenus": [
+    {
+      "id": "u:mxkh24gqfdr8xu",
+      "meal": "dinner",
+      "ctx": "any",
+      "name": "회사 앞 포케",
+      "kcal": 450,
+      "items": [
+        "연어",
+        "현미밥",
+        "채소"
+      ],
+      "custom": true
+    }
+  ],
+  "pinned": {
+    "2026-12-12": {
+      "breakfast": "b05",
+      "lunch": "lh07",
+      "dinner": "d20",
+      "snack": "s01"
+    }
+  },
+  "goal": {
+    "sex": "male",
+    "age": 30,
+    "heightCm": 175,
+    "activity": "light",
+    "weightKg": 79,
+    "weightDate": "2026-12-12",
+    "goalKg": 70,
+    "goalDate": "",
+    "planMode": "date",
+    "exercise": {
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "sessionsMin": 4,
+      "sessionsMax": 4,
+      "minutesMin": 60,
+      "minutesMax": 80,
+      "aerobic": "walk_brisk",
+      "strength": "strength",
+      "easy": true
+    }
+  }
+}

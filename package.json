@@ -1,0 +1,11 @@
+{
+  "name": "diet-app",
+  "private": true,
+  "type": "module",
+  "description": "아이폰 홈 화면에 추가해 쓰는 식단 관리 웹앱 (빌드 없음)",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:py": "python3 -m unittest discover -s tests/python -t tests/python",
+    "serve": "python3 -m http.server 8080"
+  }
+}
