@@ -69,7 +69,7 @@
 ```sh
 python3 -I tools/fetch_mfds.py /tmp/mfds-raw   # 공공데이터포털에서 원본 JSON 받기 (저장소 밖 폴더)
 python3 -I tools/build_foods.py /tmp/mfds-raw data/foods.json   # 검증·축소 변환
-python3 -I tools/build_menus.py                 # 메뉴 칼로리 다시 계산 → data/menus.json, worker/src/menus.json (재료 이름이 없으면 실패)
+python3 -I tools/build_menus.py                 # 메뉴 칼로리 다시 계산 → data/menus.json, worker/src/menus_data.py (재료 이름이 없으면 실패)
 npm test
 ```
 
@@ -113,7 +113,7 @@ node tests/e2e/update.mjs /tmp/site /tmp/shots
 
 ## 텔레그램 알림 (worker/, Python)
 
-Cloudflare **Python Workers**의 Cron Trigger(`scheduled` 핸들러)로 도는 작은 발송기입니다(`worker/src/entry.py`). 식단 로직은 앱의 `js/plan.js`를 Python으로 옮긴 `worker/src/diet_plan.py`이고, 메뉴 데이터는 `tools/build_menus.py`가 `data/menus.json`과 똑같이 쓰는 `worker/src/menus.json`입니다. 같은 날짜·설정이면 앱과 같은 식단이 나오는지 `tests/python/test_parity.py`가 JS 결과와 비교합니다.
+Cloudflare **Python Workers**의 Cron Trigger(`scheduled` 핸들러)로 도는 작은 발송기입니다(`worker/src/entry.py`). 식단 로직은 앱의 `js/plan.js`를 Python으로 옮긴 `worker/src/diet_plan.py`이고, 메뉴 데이터는 `tools/build_menus.py`가 `data/menus.json`과 같은 JSON을 담아 만드는 Python 모듈 `worker/src/menus_data.py`입니다(Python Workers 번들에서는 `.json` 파일을 경로로 읽을 수 없어 모듈로 묶음). 같은 날짜·설정이면 앱과 같은 식단이 나오는지 `tests/python/test_parity.py`가 JS 결과와 비교합니다.
 
 - 보내는 것(서울 시각): 기상 시각(기본 07:00)에 오늘 식단과 권장 칼로리·물 목표, D-day·이번 주 목표 체중·오늘 운동·섭취/소비 요약(유지/권장 섭취/운동 소비/예상 순 적자), 달별 점심 시각(홀수 달 11:30, 짝수 달 12:00, 앱에서 바꾼 값)에 점심 메뉴, 19:00 저녁 메뉴, 24:00 취침, 물 알림 시각마다 물.
 - Cron은 `*/5 * * * *` **1개**만 씁니다. Cloudflare 공식 [Limits 문서](https://developers.cloudflare.com/workers/platform/limits/)에 무료 플랜은 계정당 Cron Trigger 5개, cron 실행당 CPU 10ms, 하루 요청 100,000건입니다. 5분마다 깨어나 서울 시각으로 보낼 알림을 고르므로(하루 288회), 시간을 5분 단위가 아니게 정하면 다음 5분에 나갑니다. Cron은 UTC로 돌고, cron 설정 변경은 반영까지 최대 15분 걸릴 수 있습니다.
@@ -125,7 +125,9 @@ Cloudflare **Python Workers**의 Cron Trigger(`scheduled` 핸들러)로 도는 �
 - [Python Workers 문서](https://developers.cloudflare.com/workers/languages/python/): `wrangler.toml`에 `compatibility_flags = ["python_workers"]`가 필요합니다. Pyodide(WebAssembly 위의 CPython)로 돌고, 배포할 때 메모리 스냅샷을 만듭니다. 일부 표준 라이브러리 모듈은 없고, threading·multiprocessing은 쓸 수 없습니다. 이 발송기는 표준 라이브러리(json, datetime, pathlib)와 `workers` 모듈만 씁니다.
 - 로컬 도구: [uv](https://docs.astral.sh/uv/)와 Node.js가 필요하고, `pywrangler`(`workers-py` 패키지)로 dev·deploy합니다. `worker/pyproject.toml`의 dev 의존성에 들어 있습니다.
 - 확인한 문서 페이지에는 "beta" 표기가 없었지만, Python Workers는 JS보다 늦게 나온 기능이라 문서·도구가 자주 바뀝니다. 배포 전에 위 문서를 다시 확인하세요.
-- 이 저장소에서는 uv가 없어 **로컬에서 워커를 실제로 돌려 보지는 못했습니다.** 시각 계산·메시지·식단은 `worker/src`의 순수 Python 모듈을 단위 테스트로 확인했고, `entry.py`(Cloudflare 런타임 연결 부분)는 실행 확인 전입니다.
+- 로컬 런타임 확인(2026-12-12, uv 0.13.15, workers-py 1.17.10, wrangler 4.173.1, Pyodide Python 3.14): `uv run pywrangler dev --test-scheduled`에서 `DRY_RUN=1`과 샘플 CONFIG(`docs/telegram-config-sample.json`, 여러 줄 그대로)로 scheduled를 불러 07:00 아침, 1월 11:30·2월 12:00 점심, 19:00 저녁, 24:00(다음 날 00:00, 전날 날짜로) 취침, 물 알림이 각각 메시지 1개를 만들고, 1월 12:00·2월 11:30·13:05·06:55처럼 예정 없는 시각은 0개인 것을 확인했습니다. 목표일을 넣은 CONFIG에서는 D-day 줄도 나왔습니다.
+- 런타임 연결부에서 확인한 것: `controller.scheduledTime`은 밀리초 숫자로 들어옵니다. **secret·변수는 `self.env`로 들어오고 `scheduled`의 `env` 인자는 `None`**이어서 `self.env`를 쓰도록 고쳤습니다. 번들의 `.json` 파일은 `/session/metadata/`에서 읽을 수 없어(`FileNotFoundError`) 메뉴를 Python 모듈로 바꿨습니다. `DRY_RUN=1`이면 토큰이 있어도 보내지 않습니다.
+- 확인하지 않은 것: 실제 텔레그램 전송(`fetch` 호출)과 배포 환경의 cron 동작, 로그인·secret 등록(로그인·배포·발송을 하지 않았음).
 
 ### 설정 순서
 
@@ -135,14 +137,25 @@ Cloudflare **Python Workers**의 Cron Trigger(`scheduled` 핸들러)로 도는 �
 4. **도구 설치와 secret 등록** (uv, Node.js 필요):
    ```sh
    cd worker
-   uv sync                                         # pywrangler 등 dev 도구 설치
-   uv run pywrangler login                         # 브라우저에서 Cloudflare 계정 로그인(무료 계정 가능)
-   uv run pywrangler secret put TELEGRAM_BOT_TOKEN # 1번 토큰 붙여 넣기
-   uv run pywrangler secret put TELEGRAM_CHAT_ID   # 2번 숫자
-   uv run pywrangler secret put CONFIG             # 3번에서 복사한 JSON 붙여 넣기
+   uv sync                                          # pywrangler 등 dev 도구 설치
+   uv run pywrangler --version                      # wrangler를 미리 받아 둠 (처음 한 번)
+   uv run pywrangler login                          # 브라우저에서 Cloudflare 계정 로그인(무료 계정 가능)
+   uv run pywrangler secret put TELEGRAM_BOT_TOKEN  # 1번 토큰 붙여 넣기 (화면에 안 보임)
+   uv run pywrangler secret put TELEGRAM_CHAT_ID    # 2번 숫자
+   pbpaste | python3 -m json.tool > /dev/null && echo "JSON OK"   # 3번에서 복사한 내용이 올바른 JSON인지 확인
+   pbpaste | uv run pywrangler secret put CONFIG    # 클립보드의 JSON을 그대로 등록
    ```
-   처음 `secret put`을 하면 워커를 만들지 물어봅니다. 예라고 하면 됩니다. (`pywrangler`는 wrangler 명령을 그대로 넘겨 줍니다.)
-5. **보내기 전에 확인(선택)**: `wrangler.toml`의 `DRY_RUN = "1"`로 바꾸고 `uv run pywrangler dev --test-scheduled` 후 다른 터미널에서 `curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*"`. 보내지 않고 보낼 메시지를 로그로 남깁니다(로컬 dev에서는 `worker/.dev.vars`에 `CONFIG=...`를 넣어 쓸 수 있고, 이 파일은 `.gitignore`에 있습니다). 확인 뒤 `DRY_RUN = "0"`으로 되돌립니다.
+   - `CONFIG`는 여러 줄 JSON입니다. 대화형 입력(`secret put CONFIG`만 치고 붙여 넣기)은 줄바꿈에서 입력이 끝나 첫 줄만 들어갈 수 있으니, 위처럼 **`pbpaste |`로 넘기세요**. 이때 wrangler는 표준 입력 전체를 값으로 쓰고 끝의 공백·줄바꿈만 잘라냅니다(wrangler 4.173 소스 `readFromStdin`·`trimTrailingWhitespace` 확인). `pywrangler`는 표준 입력을 그대로 `npx wrangler`에 넘깁니다.
+   - 워커가 아직 없으면 wrangler가 새로 만들지 묻는데, `pbpaste |`처럼 입력이 파이프이면 묻지 않고 "예"로 진행해 워커를 만듭니다. 먼저 6번 배포를 해 두어도 됩니다(토큰이 없으면 보내지 않고 로그만 남김).
+5. **보내기 전에 로컬 확인(선택)**: `worker/.dev.vars`(`.gitignore`에 있음)를 만들고 아래처럼 실제 워커 런타임에서 돌려 봅니다. `DRY_RUN=1`이면 토큰이 있어도 보내지 않고 보낼 메시지를 로그로 남깁니다.
+   ```sh
+   cd worker
+   { echo "DRY_RUN=1"; printf "CONFIG='%s'\n" "$(pbpaste)"; } > .dev.vars   # 여러 줄 JSON은 작은따옴표로 감쌈
+   uv run pywrangler dev --test-scheduled --port 8788
+   # 다른 터미널: time은 밀리초(UTC). 예) 2027-01-05 07:00 서울 = 1799100000000
+   curl "http://127.0.0.1:8788/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*&time=1799100000000"
+   ```
+   로그에 `[dry-run] scheduledTime=... 알림 N개`와 메시지가 나옵니다. 확인이 끝나면 `.dev.vars`를 지우세요. `.dev.vars`를 바꾸면 dev를 다시 시작해야 반영됩니다.
 6. **배포**: `uv run pywrangler deploy`. 그다음 5분 단위 알림부터 옵니다. 로그는 `uv run pywrangler tail`.
 
 멈추려면 Cloudflare 대시보드에서 워커를 지우거나 `wrangler.toml`의 `crons = []`로 다시 배포합니다.
@@ -159,7 +172,7 @@ js/        app.js(화면) calc.js(칼로리·물) goal.js(목표일 계획) exer
            schedule.js date.js store.js(저장·백업) ask.js(질문 글) telegram-config.js sources.js meals.js version.js
 data/      foods.json(식약처 음식) menus.json(추천 메뉴, 식약처 값으로 계산)
 tools/     fetch_mfds.py build_foods.py menus.src.json build_menus.py (Python)
-worker/    wrangler.toml pyproject.toml src/entry.py src/notify.py src/diet_plan.py src/goal.py src/menus.json (텔레그램 발송기, Python)
+worker/    wrangler.toml pyproject.toml src/entry.py src/notify.py src/diet_plan.py src/goal.py src/menus_data.py (텔레그램 발송기, Python)
 tests/     node 테스트(앱), python/(발송기·도구·식단 비교), e2e/(브라우저 확인 스크립트)
 docs/      screenshots/, ask-sample.txt, telegram-config-sample.json (테스트용 가상 값)
 ```

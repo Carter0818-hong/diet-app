@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tools/menus.src.json(사람이 고른 메뉴 조합)을 data/foods.json(식약처 값)으로 계산해
-data/menus.json과 worker/src/menus.json(같은 내용)을 만든다.
+data/menus.json과 worker/src/menus_data.py(같은 JSON을 담은 Python 모듈)를 만든다.
 
 사용법: python3 -I tools/build_menus.py
 - 메뉴 재료 이름이 식약처 데이터에 없으면 실패한다(값을 지어내지 않기 위해).
@@ -53,13 +53,28 @@ def main():
         print("식약처 데이터에 없는 재료:\n  " + "\n  ".join(missing))
         sys.exit(1)
     meta = {"source": foods["meta"]["name"], "baseDate": foods["meta"]["baseDate"], "count": len(out)}
-    # 앱(data/)과 텔레그램 발송기(worker/src/)가 같은 파일을 쓴다
-    for rel in ("data/menus.json", "worker/src/menus.json"):
-        with open(os.path.join(ROOT, rel), "w", encoding="utf-8") as f:
-            json.dump({"meta": meta, "menus": out}, f, ensure_ascii=False, separators=(",", ":"))
+    # 앱(data/)과 텔레그램 발송기(worker/src/)가 같은 데이터를 쓴다.
+    # Python Workers 번들에서는 .json 파일을 경로로 읽을 수 없어(/session/metadata/에 없음)
+    # 발송기용은 같은 JSON 문자열을 담은 Python 모듈로 만든다.
+    text = json.dumps({"meta": meta, "menus": out}, ensure_ascii=False, separators=(",", ":"))
+    with open(os.path.join(ROOT, "data/menus.json"), "w", encoding="utf-8") as f:
+        f.write(text)
+    with open(os.path.join(ROOT, "worker/src/menus_data.py"), "w", encoding="utf-8") as f:
+        f.write(menus_module(text))
     for meal in ["breakfast", "lunch", "dinner", "snack"]:
         ks = sorted(x["kcal"] for x in out if x["meal"] == meal)
         print(meal, len(ks), "kcal", ks[0], "~", ks[-1])
+
+
+def menus_module(text):
+    """data/menus.json과 같은 JSON 문자열을 담은 발송기용 모듈 소스"""
+    return (
+        '"""tools/build_menus.py가 만든 파일. 직접 고치지 말 것. data/menus.json과 같은 내용."""\n'
+        "import json\n\n"
+        f"MENUS_JSON = {text!r}\n"
+        "DATA = json.loads(MENUS_JSON)\n"
+        'MENUS = DATA["menus"]\n'
+    )
 
 
 if __name__ == "__main__":

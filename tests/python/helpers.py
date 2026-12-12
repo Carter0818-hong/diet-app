@@ -8,5 +8,5 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 
 def load_menus():
-    with open(os.path.join(ROOT, "worker", "src", "menus.json"), encoding="utf-8") as f:
-        return json.load(f)["menus"]
+    from menus_data import MENUS  # 발송기가 쓰는 것과 같은 모듈
+    return MENUS

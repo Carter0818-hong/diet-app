@@ -142,8 +142,12 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(is_excluded({"name": "x", "items": [{"food": "제육(돼지고기 수육)", "label": "1접시"}]}, ["돼지 고기"]))
 
     def test_menus_copy_in_sync(self):
-        with open(os.path.join(ROOT, "data", "menus.json"), "rb") as a, open(os.path.join(ROOT, "worker", "src", "menus.json"), "rb") as b:
-            self.assertEqual(a.read(), b.read(), "tools/build_menus.py를 다시 실행하세요")
+        import menus_data
+        from build_menus import menus_module
+        with open(os.path.join(ROOT, "data", "menus.json"), encoding="utf-8") as a, open(os.path.join(ROOT, "worker", "src", "menus_data.py"), encoding="utf-8") as b:
+            text = a.read()
+            self.assertEqual(b.read(), menus_module(text), "tools/build_menus.py를 다시 실행하세요")
+        self.assertEqual(menus_data.DATA, json.loads(text))
 
 
 if __name__ == "__main__":

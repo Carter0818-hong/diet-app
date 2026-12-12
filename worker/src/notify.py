@@ -1,6 +1,6 @@
 """텔레그램 알림: 언제 무엇을 보낼지 정하는 순수 함수들 (tests/python/test_notify.py).
 
-앱과 같은 메뉴 데이터(menus.json = data/menus.json 사본)와 같은 식단 로직(diet_plan.py = js/plan.js 이식)을 쓴다.
+앱과 같은 메뉴 데이터(menus_data.py = data/menus.json과 같은 JSON)와 같은 식단 로직(diet_plan.py = js/plan.js 이식)을 쓴다.
 """
 import json
 import re

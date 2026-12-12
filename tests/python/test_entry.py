@@ -42,7 +42,9 @@ class EntryTest(unittest.TestCase):
     def run_at(self, when, **env):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            asyncio.run(entry.Default().scheduled(at(when), types.SimpleNamespace(**env), None))
+            w = entry.Default()
+            w.env = types.SimpleNamespace(**env)  # 실제 런타임처럼 바인딩은 self.env, env 인자는 None
+            asyncio.run(w.scheduled(at(when), None, None))
         return out.getvalue()
 
     def test_dry_run_without_secrets(self):
@@ -61,7 +63,9 @@ class EntryTest(unittest.TestCase):
     def test_dry_run_flag_and_quiet_time(self):
         self.run_at("2026-12-14T12:00", CONFIG="{}", TELEGRAM_BOT_TOKEN="TEST", TELEGRAM_CHAT_ID="1", DRY_RUN="1")
         self.assertEqual(SENT, [])
-        self.assertEqual(self.run_at("2026-12-14T13:05", CONFIG="{}"), "")
+        quiet = self.run_at("2026-12-14T13:05", CONFIG="{}")
+        self.assertIn("알림 0개", quiet)
+        self.assertEqual(quiet.count("[dry-run]"), 1)
 
 
 if __name__ == "__main__":
