@@ -64,12 +64,19 @@ test('검색: 앞에서 일치하는 짧은 이름이 먼저', () => {
   assert.ok(searchFoods(foods, '된장 찌개').length > 0);
 });
 
-test('메뉴 재료는 모두 식약처 데이터에 있고 kcal이 데이터로 계산된다', () => {
-  for (const m of menusJson.menus) {
-    for (const it of m.items) {
-      const f = byName.get(it.food);
-      assert.ok(f, `${m.id} ${it.food}`);
-      assert.equal(it.kcal, Math.round((f.kcal * it.amount) / 100), `${m.id} ${it.food}`);
-    }
+test('추천 조합의 재료는 data/simple_foods.json(식약처 값)과 같다', () => {
+  const sf = JSON.parse(readFileSync(new URL('../data/simple_foods.json', import.meta.url)));
+  for (const f of sf.foods) {
+    const m = menusJson.foods[f.key];
+    assert.ok(m, f.key);
+    for (const k of ['name', 'label', 'amount', 'unit', 'kcal', 'p', 'code']) assert.deepEqual(m[k], f[k], `${f.key}.${k}`);
+    assert.equal(f.kcal, Math.floor((f.per100.kcal * f.amount) / 100 + 0.5), f.key);
   }
+  for (const [, , , keys] of menusJson.menus) for (const k of keys) assert.ok(menusJson.foods[k], k);
+  // 음식 데이터(D)에서 가져온 재료는 foods.json 값과 같다
+  for (const f of sf.foods.filter((x) => x.src === 'D')) {
+    const d = foods.find((x) => x.id === f.code);
+    assert.equal(d.kcal, f.per100.kcal, f.key);
+  }
+  for (const src of ['P', 'R', 'D']) assert.match(sf.meta.sources[src].license, /제한 없음/);
 });

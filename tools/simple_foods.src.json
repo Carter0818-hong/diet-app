@@ -1,0 +1,33 @@
+{
+  "_doc": "간단식 재료 목록. 각 항목은 식약처 표준데이터의 한 행(code)을 가리킨다. 영양값은 build_simple_foods.py가 원본에서 읽어 data/simple_foods.json에 넣는다(여기에 숫자를 적지 않는다). src: P=가공식품(15100066), R=원재료성식품(15100065), D=음식(15100070, data/foods.json). amount는 그 행 기준 단위(g 또는 ml)의 양. pack이 true이면 amount가 그 제품의 식품중량(1개 분량)과 같아야 한다. buy: 장보기 목록에서 합칠 이름과 단위(n개 또는 g).",
+  "foods": [
+    {"key": "soymilk", "name": "두유", "label": "1팩", "src": "P", "code": "P109-500050200-0518", "amount": 190, "pack": true, "buy": ["두유", "팩"], "tags": ["두유", "콩"], "note": "기준 제품 매일두유 오리지널. 두유는 제품마다 칼로리가 달라 설정에서 바꿀 수 있어요."},
+    {"key": "yopro", "name": "요프로 블루베리", "label": "1컵", "src": "P", "code": "P119-202040200-1604", "amount": 150, "pack": true, "buy": ["요프로 블루베리", "컵"], "tags": ["요구르트", "요거트", "우유"]},
+    {"key": "greek", "name": "그릭요거트 (플레인)", "label": "1개", "src": "P", "code": "P119-202040200-1399", "amount": 100, "pack": true, "buy": ["그릭요거트 플레인", "개"], "tags": ["요구르트", "요거트", "우유"]},
+    {"key": "chicken", "name": "훈제 닭가슴살", "label": "1팩", "src": "P", "code": "P117-100010100-1168", "amount": 100, "pack": true, "buy": ["훈제 닭가슴살", "팩"], "tags": ["닭고기", "닭가슴살"]},
+    {"key": "chicken2", "name": "훈제 닭가슴살", "label": "2팩", "src": "P", "code": "P117-100010100-1168", "amount": 200, "pack": 2, "buy": ["훈제 닭가슴살", "팩", 2], "tags": ["닭고기", "닭가슴살"]},
+    {"key": "egg2", "name": "훈제란", "label": "2알", "src": "P", "code": "P118-100010700-0465", "amount": 80, "pack": 2, "buy": ["훈제란", "알", 2], "tags": ["달걀", "계란"]},
+    {"key": "nuts", "name": "하루견과", "label": "1봉", "src": "P", "code": "P116-302030200-0185", "amount": 20, "pack": true, "buy": ["하루견과", "봉"], "tags": ["견과", "땅콩", "호두", "아몬드"]},
+    {"key": "bar", "name": "단백질바", "label": "1개", "src": "P", "code": "P101-106000100-2907", "amount": 45, "pack": true, "buy": ["단백질바", "개"], "tags": ["단백질바"]},
+    {"key": "rice", "name": "즉석 현미밥", "label": "1개", "src": "P", "code": "P123-201020300-2988", "amount": 210, "pack": true, "buy": ["즉석 현미밥 (210g)", "개"], "tags": ["밥", "쌀", "현미"]},
+    {"key": "ricesmall", "name": "즉석 잡곡밥 (작은 공기)", "label": "1개", "src": "P", "code": "P123-201020300-5718", "amount": 140, "pack": true, "buy": ["즉석 잡곡밥 작은 공기 (140g)", "개"], "tags": ["밥", "쌀", "잡곡"]},
+    {"key": "tofu", "name": "연두부", "label": "1팩", "src": "P", "code": "P106-001000100-0703", "amount": 125, "pack": true, "buy": ["연두부 (125g)", "팩"], "tags": ["두부", "콩"]},
+    {"key": "salad_chicken", "name": "훈제 닭가슴살 샐러드", "label": "1팩", "src": "P", "code": "P123-226020200-0960", "amount": 170, "pack": true, "buy": ["닭가슴살 샐러드", "팩"], "tags": ["샐러드", "닭고기", "닭가슴살"], "kind": "salad"},
+    {"key": "salad_pepper", "name": "블랙페퍼 닭가슴살 샐러드", "label": "1팩", "src": "P", "code": "P123-226020200-1442", "amount": 180, "pack": true, "buy": ["블랙페퍼 닭가슴살 샐러드", "팩"], "tags": ["샐러드", "닭고기", "닭가슴살"], "kind": "salad"},
+    {"key": "salad_egg", "name": "달걀·닭가슴살 샐러드", "label": "1팩", "src": "P", "code": "P123-226020200-1801", "amount": 225, "pack": true, "buy": ["달걀·닭가슴살 샐러드", "팩"], "tags": ["샐러드", "달걀", "계란", "닭고기", "닭가슴살"], "kind": "salad"},
+    {"key": "salad_ricotta", "name": "리코타치즈 샐러드", "label": "1팩", "src": "P", "code": "P123-226020200-1137", "amount": 160, "pack": true, "buy": ["리코타치즈 샐러드", "팩"], "tags": ["샐러드", "치즈", "우유"], "kind": "salad"},
+    {"key": "salad_pumpkin", "name": "단호박 닭가슴살 샐러드", "label": "1팩", "src": "P", "code": "P123-226020200-0901", "amount": 180, "pack": true, "buy": ["단호박 닭가슴살 샐러드", "팩"], "tags": ["샐러드", "단호박", "닭고기", "닭가슴살"], "kind": "salad"},
+    {"key": "salad_paprika", "name": "훈제란 파프리카 샐러드", "label": "1팩", "src": "P", "code": "P123-226020100-0173", "amount": 230, "pack": true, "buy": ["훈제란 파프리카 샐러드", "팩"], "tags": ["샐러드", "달걀", "계란", "파프리카"], "kind": "salad"},
+    {"key": "sand_chicken", "name": "닭가슴살 샌드위치", "label": "1개", "src": "P", "code": "P123-224020200-0668", "amount": 160, "pack": true, "buy": ["닭가슴살 샌드위치", "개"], "tags": ["샌드위치", "빵", "닭고기", "닭가슴살"], "kind": "sandwich"},
+    {"key": "sand_sousvide", "name": "수비드 닭가슴살 샌드위치", "label": "1개", "src": "P", "code": "P123-224020200-1755", "amount": 200, "pack": true, "buy": ["수비드 닭가슴살 샌드위치", "개"], "tags": ["샌드위치", "빵", "닭고기", "닭가슴살"], "kind": "sandwich"},
+    {"key": "sand_hamegg", "name": "햄에그 샌드위치", "label": "1개", "src": "P", "code": "P123-224020200-0426", "amount": 210, "pack": true, "buy": ["햄에그 샌드위치", "개"], "tags": ["샌드위치", "빵", "햄", "돼지고기", "달걀", "계란"], "kind": "sandwich"},
+    {"key": "sand_eggsalad", "name": "에그샐러드 샌드위치", "label": "1개", "src": "P", "code": "P123-224020200-1672", "amount": 176, "pack": true, "buy": ["에그샐러드 샌드위치", "개"], "tags": ["샌드위치", "빵", "달걀", "계란"], "kind": "sandwich"},
+    {"key": "sand_hamcheese", "name": "호밀 햄치즈 샌드위치", "label": "1개", "src": "P", "code": "P123-224020200-0463", "amount": 168, "pack": true, "buy": ["호밀 햄치즈 샌드위치", "개"], "tags": ["샌드위치", "빵", "햄", "돼지고기", "치즈"], "kind": "sandwich"},
+    {"key": "milk", "name": "우유", "label": "200g", "src": "R", "code": "R213-009000000-0000", "amount": 200, "buy": ["우유", "g"], "tags": ["우유"]},
+    {"key": "banana", "name": "바나나", "label": "100g", "src": "R", "code": "R108-037000001-0000", "amount": 100, "buy": ["바나나", "g"], "tags": ["바나나"]},
+    {"key": "apple", "name": "사과", "label": "100g", "src": "R", "code": "R108-050000001-0000", "amount": 100, "buy": ["사과", "g"], "tags": ["사과"]},
+    {"key": "tomato", "name": "방울토마토", "label": "100g", "src": "R", "code": "R106-186010001-0000", "amount": 100, "buy": ["방울토마토", "g"], "tags": ["토마토"]},
+    {"key": "sweet100", "name": "찐 고구마", "label": "100g", "src": "D", "code": "D107-128180000-0001", "amount": 100, "buy": ["고구마 (쪄서)", "g"], "tags": ["고구마"]},
+    {"key": "sweet150", "name": "찐 고구마", "label": "150g", "src": "D", "code": "D107-128180000-0001", "amount": 150, "buy": ["고구마 (쪄서)", "g"], "tags": ["고구마"]}
+  ]
+}

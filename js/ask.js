@@ -34,7 +34,7 @@ export function buildAskText({ question, date, target, eaten = [], plan, dislike
   if (plan) {
     for (const meal of MEAL_ORDER) {
       const m = plan.meals?.[meal];
-      if (m) lines.push(`- ${MEAL_LABEL[meal]}: ${m.name}${m.portion && m.portion !== 1 ? ` (양 ${m.portion}배)` : ''} (약 ${m.kcal}kcal)`);
+      if (m) lines.push(`- ${MEAL_LABEL[meal]}: ${m.name} (약 ${m.kcal}kcal)`);
     }
     lines.push(`- 합계 약 ${plan.total}kcal`);
   } else {

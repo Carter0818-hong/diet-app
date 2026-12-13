@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""식약처 '전국통합식품영양성분정보(음식)표준데이터'를 공공데이터포털에서 받는다.
+"""식약처 '전국통합식품영양성분정보' 표준데이터를 공공데이터포털에서 받는다.
 
-https://www.data.go.kr/data/15100070/standard.do 의 다운로드 버튼이 쓰는 것과 같은
+- 15100070: 음식 (기본값)
+- 15100065: 원재료성식품 (바나나·우유·아몬드 같은 단품)
+- 15100066: 가공식품 (그리드 다운로드는 5만 건까지만 받아진다)
+
+https://www.data.go.kr/data/<pk>/standard.do 의 다운로드 버튼이 쓰는 것과 같은
 JSON 엔드포인트(/download/columList.json, /download/standard.json)를 호출해
 원본 그대로 out_dir/에 저장한다. 받은 파일은 신뢰하지 않는 데이터로 보고,
 변환은 build_foods.py가 따로 한다.
 
-사용법: python3 -I tools/fetch_mfds.py <out_dir>
+사용법: python3 -I tools/fetch_mfds.py <out_dir> [pk]
 """
 import json
 import sys
@@ -15,7 +19,6 @@ import urllib.parse
 import urllib.request
 
 BASE = "https://www.data.go.kr"
-PK = "15100070"
 UA = "Mozilla/5.0 (compatible; diet-app data fetch)"
 
 
@@ -26,7 +29,7 @@ def get_json(url):
     return json.loads(body.decode("utf-8"))
 
 
-def main(out_dir):
+def main(out_dir, PK="15100070"):
     import os
 
     os.makedirs(out_dir, exist_ok=True)
@@ -54,7 +57,7 @@ def main(out_dir):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] not in ("15100070", "15100065", "15100066")):
         print(__doc__)
         sys.exit(1)
-    main(sys.argv[1])
+    main(*sys.argv[1:])

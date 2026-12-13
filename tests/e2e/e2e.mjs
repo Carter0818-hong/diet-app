@@ -24,6 +24,14 @@ const shot = async (name, full = false) => {
   await page.screenshot({ path: `${OUT}/${String(++n).padStart(2, '0')}-${name}.png`, fullPage: full });
   await css.evaluate((el) => el.remove());
 };
+// 번호를 정해 찍는 스크린샷 (새 화면용, 기존 번호를 밀지 않음). sel을 주면 그 요소만
+const shotAs = async (file, sel = null) => {
+  await page.waitForTimeout(250);
+  const css = await page.addStyleTag({ content: '#toast{display:none!important} .tabbar{position:static!important} #view{padding-bottom:16px!important}' });
+  if (sel) await page.locator(sel).first().screenshot({ path: `${OUT}/${file}.png` });
+  else await page.screenshot({ path: `${OUT}/${file}.png`, fullPage: true });
+  await css.evaluate((el) => el.remove());
+};
 const tab = async (label) => { await page.locator('#tabbar button', { hasText: label }).tap(); await page.waitForTimeout(150);
   const sw = await page.evaluate(() => document.documentElement.scrollWidth); if (sw > 390) errors.push('FAIL: 가로 넘침 ' + label + ' ' + sw); };
 const text = async (sel) => (await page.locator(sel).first().innerText()).trim();
@@ -96,30 +104,49 @@ await shot('log', true);
 await tab('식단');
 await page.waitForTimeout(200);
 await shot('plan-day', true);
-const lunchBefore = await text('.meal-card:nth-of-type(3) .meal-name').catch(() => '');
-const names0 = await page.locator('.meal-card .meal-name').allInnerTexts();
+const itemsText = await page.locator('.meal-card .meal-items').allInnerTexts();
+expect(itemsText.length >= 3 && itemsText.every((t) => t.split('\n').every((l) => /[\d,]+kcal/.test(l))), '음식마다 양과 kcal: ' + itemsText[0].replace(/\n/g, ' / '));
+expect(!/찌개|조림|국 /.test(itemsText.join(' ')), '조리 음식 없음');
+const names0 = await page.locator('.meal-card .meal-items').allInnerTexts();
 await page.locator('button[data-action=swap-meal][data-meal=lunch]').tap();
-const names1 = await page.locator('.meal-card .meal-name').allInnerTexts();
+const names1 = await page.locator('.meal-card .meal-items').allInnerTexts();
 expect(names1[1] !== names0[1] && names1[0] === names0[0] && names1[2] === names0[2], `점심만 바뀜: ${names0[1]} → ${names1[1]}`);
 await page.locator('button[data-action=swap-day]').tap();
-const names2 = await page.locator('.meal-card .meal-name').allInnerTexts();
+const names2 = await page.locator('.meal-card .meal-items').allInnerTexts();
 expect(names2[0] !== names1[0] && names2[1] !== names1[1] && names2[2] !== names1[2], '하루 전체 바뀜');
 await page.reload();
 await page.waitForTimeout(800);
 await tab('식단');
-const names3 = await page.locator('.meal-card .meal-name').allInnerTexts();
+const names3 = await page.locator('.meal-card .meal-items').allInnerTexts();
 expect(JSON.stringify(names3.slice(0, 3)) === JSON.stringify(names2.slice(0, 3)), '새로고침 후에도 고른 식단 유지');
-expect((await page.content()).includes('식약처 음식 영양성분 데이터'), '추정치 안내 표시');
+expect((await page.content()).includes('식약처 영양성분 데이터'), '출처 안내 표시');
 // 다음 날은 다른 메뉴
 await page.locator('button[data-action=plan-date][data-delta="1"]').tap();
-const tomorrow = await page.locator('.meal-card .meal-name').allInnerTexts();
+const tomorrow = await page.locator('.meal-card .meal-items').allInnerTexts();
 await page.locator('button[data-action=plan-date][data-delta="1"]').tap();
-const day2 = await page.locator('.meal-card .meal-name').allInnerTexts();
-expect(tomorrow[0] !== day2[0] && tomorrow[2] !== day2[2], '날짜가 바뀌면 다른 메뉴: ' + tomorrow[2] + ' / ' + day2[2]);
+const day2 = await page.locator('.meal-card .meal-items').allInnerTexts();
+expect(tomorrow[1] !== day2[1] && tomorrow[2] !== day2[2], '날짜가 바뀌면 다른 점심·저녁: ' + tomorrow[2].replace(/\n/g, ' / ') + ' | ' + day2[2].replace(/\n/g, ' / '));
 await page.locator('button[data-action=plan-date][data-delta=today]').tap();
 // 먹었어요
 await page.locator('button[data-action=eat-menu][data-meal=breakfast]').tap();
 expect(/아침에 기록/.test(await text('#toast')), '추천 메뉴 기록');
+// 내일 준비 (내일이 평일이면 아침 고정)
+await page.locator('button[data-action=plan-view][data-v=tomorrow]').tap();
+const tmr = await page.content();
+const tmrWeekday = await page.evaluate(() => { const d = new Date(Date.now() + 86400000); return d.getDay() >= 1 && d.getDay() <= 5; });
+expect(tmr.includes('준비할 것') && tmr.includes('계획 섭취') && (!tmrWeekday || tmr.includes('평일 고정')), '내일 준비 화면');
+await shotAs('19-plan-tomorrow');
+// 식단 설정: 평일 점심 목표, 두유 값 고치기
+await page.fill('#meal-prefs-form input[name=lunchKcal]', '450');
+await page.fill('#meal-prefs-form input[name=ov-soymilk-kcal]', '140');
+await page.locator('#meal-prefs-form button.primary').tap();
+await page.waitForTimeout(200);
+expect(/식단 설정을 저장/.test(await text('#toast')), '식단 설정 저장');
+expect((await page.content()).includes('포장 표시 확인 필요'), '두유: 포장 표시 확인 필요');
+await shotAs('20-meal-prefs', '.card:has(#meal-prefs-form)');
+await page.locator('button[data-action=plan-view][data-v=tomorrow]').tap();
+expect(!tmrWeekday || (await page.content()).includes('(직접 입력한 값)'), '고친 두유 값 표시');
+await page.locator('button[data-action=plan-view][data-v=day]').tap();
 // 제외 음식
 await page.fill('#dislike-form input', '고등어, 계란');
 await page.locator('#dislike-form button').tap();
@@ -196,6 +223,16 @@ await page.locator('#profile-form button.primary').tap();
 await page.waitForTimeout(300);
 await tab('목표');
 expect((await text('.goal-card .info-box')).includes('빡세게'), '빡세게 계획');
+// 목표일 우선 (14일 뒤 목표일: 못 맞추면 가능한 체중·날짜와 경고)
+await tab('설정');
+await page.locator('button[data-action=plan-mode][data-v=priority]').tap();
+await page.locator('#profile-form button.primary').tap();
+await page.waitForTimeout(300);
+await tab('목표');
+const pr = await text('.goal-card');
+expect(pr.includes('목표일 우선') && pr.includes('담석') && pr.includes('근육 손실') && /목표일엔 약 [\d.]+kg/.test(pr), '목표일 우선: 가능한 체중과 경고');
+expect((await page.content()).includes('보통 걷기 (매일)'), '목표일 우선: 매일 걷기');
+await shotAs('22-goal-priority', '.goal-card');
 // 운동 설정: 주 4회, 아플 때 쉬운 대안
 await tab('설정');
 await page.selectOption('select[name=sessionsMin]', '4');
@@ -226,6 +263,7 @@ await page.locator('button[data-action=tg-config]').tap();
 await page.waitForTimeout(200);
 const cfg = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
 expect(cfg.targetKcal === 1910 && cfg.dislikes.includes('고등어') && cfg.customMenus.length === 1 && !('token' in cfg) && cfg.goal && cfg.goal.weightKg === 79 && cfg.goal.exercise.sessionsMin === 4, '텔레그램 설정 복사 (목표·운동 포함)');
+expect(cfg.schedule.plan === '20:00' && cfg.mealPrefs.lunchKcal === 450 && cfg.mealPrefs.foodOverrides.soymilk.kcal === 140 && cfg.bmr > 0 && cfg.tdee > cfg.bmr && cfg.bmrFormula === 'mifflin', '설정 복사: 내일 계획 시각·식단 설정·BMR/TDEE');
 fs.writeFileSync(`${OUT}/telegram-config-sample.json`, JSON.stringify(cfg, null, 2));
 const [bk] = await Promise.all([page.waitForEvent('download'), page.locator('button[data-action=export]').tap()]);
 await bk.saveAs(`${OUT}/backup.json`);
@@ -248,6 +286,19 @@ expect(!/175|79kg|30세/.test(clip), '복사 글에 키·몸무게·나이 없�
 fs.writeFileSync(`${OUT}/ask-sample.txt`, clip);
 await shot('ask-sheet');
 await page.locator('.sheet button[data-action=sheet-close]').tap();
+
+// 체지방률 → Katch-McArdle (가상 값)
+await tab('설정');
+await page.fill('input[name=bodyFatPct]', '25');
+await page.locator('#profile-form button.primary').tap();
+await page.waitForTimeout(300);
+expect((await page.content()).includes('Katch-McArdle'), '체지방률 입력 → Katch-McArdle 표시');
+await shotAs('21-profile-bodyfat', '.card:has(#profile-form)');
+await page.locator('button[data-action=tg-config]').tap();
+await page.waitForTimeout(200);
+const cfg2 = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()));
+// 79kg, 25% → 370 + 21.6 × 59.25 = 1,650
+expect(cfg2.bmrFormula === 'katch' && cfg2.bmr === 1650 && cfg2.goal.bodyFatPct === 25, `설정 복사 Katch BMR ${cfg2.bmr}`);
 
 // 백업 가져오기: 지우고 복원
 page.once('dialog', (d) => d.accept());

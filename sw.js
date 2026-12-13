@@ -4,7 +4,7 @@
 // - 배포할 때 VERSION(js/version.js와 같은 값)을 올리면 브라우저가 sw.js가 바뀐 걸 보고
 //   새 캐시를 받는다. 앱은 '새 버전이 있어요' 배너를 띄우고, 누르면 바로 적용한다.
 //   앱을 새로 열었을 때 기다리는 새 버전이 있으면 자동으로 적용한다.
-const VERSION = '2026.12.12-3';
+const VERSION = '2026.12.13-3';
 const CACHE = `diet-app-${VERSION}`;
 const ASSETS = [
   './',
@@ -23,6 +23,8 @@ const ASSETS = [
   'js/date.js',
   'js/ics.js',
   'js/meals.js',
+  'js/menu-data.js',
+  'js/sync.js',
   'js/nutrition.js',
   'js/plan.js',
   'js/goal.js',

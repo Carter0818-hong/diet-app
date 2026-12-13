@@ -8,6 +8,7 @@ test('기본 시간', () => {
   assert.equal(s.wake, '07:00');
   assert.equal(s.bed, '24:00');
   assert.equal(s.dinner, '19:00');
+  assert.equal(s.plan, '20:00');
   assert.deepEqual(defaultLunchTimes().slice(0, 4), ['11:30', '12:00', '11:30', '12:00']);
   assert.equal(defaultLunchTimes()[11], '12:00');
   assert.equal(lunchTimeFor(s, 1), '11:30');
@@ -77,9 +78,28 @@ test('목표일·운동 설정·운동 기록 정리', () => {
   });
   assert.equal(s.profile.goalDate, '');
   assert.equal(s.profile.planMode, 'date');
+  assert.equal(normalizeState({ profile: { planMode: 'priority' } }).profile.planMode, 'priority');
   assert.deepEqual(s.exercise.days, [1]);
   assert.equal(s.exercise.sessionsMax, 4);
   assert.equal(s.exercise.minutesMin, 60);
   assert.equal(s.exercise.aerobic, 'walk_brisk');
   assert.deepEqual(s.exerciseLog, { '2026-12-12': [{ id: 'a', ex: 'jog', minutes: 30, gross: 300, net: 260 }] });
+});
+
+test('식단 설정·체지방률·내일 계획 시각 정리', () => {
+  const d = defaultState();
+  assert.deepEqual(d.mealPrefs, { lunchKcal: 500, weekdayBreakfast: 'bw01', foodOverrides: {} });
+  assert.equal(d.profile.bodyFatPct, '');
+  const s = normalizeState({
+    schedule: { plan: '26:00' },
+    mealPrefs: { lunchKcal: 99999, weekdayBreakfast: '<b>', foodOverrides: { soymilk: { kcal: '140', p: 8.25 }, yopro: { kcal: -1 }, chicken: { kcal: 10 } } },
+  });
+  assert.equal(s.schedule.plan, '20:00');
+  assert.equal(s.mealPrefs.lunchKcal, 500);
+  assert.equal(s.mealPrefs.weekdayBreakfast, 'bw01');
+  assert.deepEqual(s.mealPrefs.foodOverrides, { soymilk: { kcal: 140, p: 8.3 } });
+  const off = normalizeState({ schedule: { plan: '21:30' }, mealPrefs: { lunchKcal: 650, weekdayBreakfast: '' } });
+  assert.equal(off.schedule.plan, '21:30');
+  assert.equal(off.mealPrefs.lunchKcal, 650);
+  assert.equal(off.mealPrefs.weekdayBreakfast, '');
 });

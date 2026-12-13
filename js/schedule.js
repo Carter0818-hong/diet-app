@@ -12,6 +12,7 @@ export function defaultSchedule() {
     lunchByMonth: defaultLunchTimes(),
     dinner: '19:00',
     bed: '24:00',
+    plan: '20:00', // 다음 날 계획 알림 (텔레그램)
     water: ['09:30', '11:00', '14:00', '15:30', '17:00', '21:00'],
     workdays: [1, 2, 3, 4, 5], // 회사 점심을 먹는 요일 (0=일)
   };

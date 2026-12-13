@@ -1,5 +1,5 @@
 {
-  "v": 1,
+  "v": 2,
   "targetKcal": 1910,
   "waterGoalMl": 2600,
   "schedule": {
@@ -34,7 +34,8 @@
       3,
       4,
       5
-    ]
+    ],
+    "plan": "20:00"
   },
   "dislikes": [
     "고등어",
@@ -57,10 +58,10 @@
   ],
   "pinned": {
     "2026-12-12": {
-      "breakfast": "b05",
-      "lunch": "lh07",
-      "dinner": "d20",
-      "snack": "s01"
+      "breakfast": "b0005",
+      "lunch": "lh0007",
+      "dinner": "d0020",
+      "snack": "s0001"
     }
   },
   "goal": {
@@ -89,6 +90,12 @@
       "aerobic": "walk_brisk",
       "strength": "strength",
       "easy": true
-    }
+    },
+    "bodyFatPct": null
+  },
+  "mealPrefs": {
+    "lunchKcal": 500,
+    "weekdayBreakfast": "bw01",
+    "foodOverrides": {}
   }
 }

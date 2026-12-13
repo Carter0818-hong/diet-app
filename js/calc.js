@@ -31,10 +31,32 @@ export function activityFactor(id) {
   return a ? a.factor : NaN;
 }
 
-// Mifflin-St Jeor 기초대사량
-export function bmr({ weightKg, heightCm, age, sex }) {
+// 체지방률(%)을 넣었으면 쓸 수 있는 범위
+export const BODY_FAT_MIN = 3;
+export const BODY_FAT_MAX = 70;
+
+export function bodyFatPct(p) {
+  const b = num(p?.bodyFatPct);
+  return b >= BODY_FAT_MIN && b <= BODY_FAT_MAX ? b : NaN;
+}
+
+/** 기초대사량 공식: 체지방률이 있으면 Katch-McArdle, 없으면 Mifflin-St Jeor */
+export function bmrFormula(p) {
+  return Number.isFinite(bodyFatPct(p)) ? 'katch' : 'mifflin';
+}
+export const BMR_FORMULA_LABEL = {
+  mifflin: 'Mifflin-St Jeor (키·몸무게·나이·성별)',
+  katch: 'Katch-McArdle (370 + 21.6 × 제지방량)',
+};
+
+// 기초대사량. Katch-McArdle: 370 + 21.6 × 제지방량(kg), 제지방량 = 체중 × (1 − 체지방률/100)
+// Mifflin-St Jeor: 10×체중 + 6.25×키 − 5×나이 + (남 +5 / 여 −161)
+export function bmr(p) {
+  const { weightKg, heightCm, age, sex } = p;
   const w = num(weightKg), h = num(heightCm), a = num(age);
   if (!(w > 0 && h > 0 && a > 0) || (sex !== 'male' && sex !== 'female')) return NaN;
+  const bf = bodyFatPct(p);
+  if (Number.isFinite(bf)) return 370 + 21.6 * w * (1 - bf / 100);
   return 10 * w + 6.25 * h - 5 * a + (sex === 'male' ? 5 : -161);
 }
 
@@ -96,6 +118,7 @@ export function dailyCalories(p) {
 
   return {
     bmr: Math.round(b),
+    bmrFormula: bmrFormula(p),
     tdee: tdeeR,
     target,
     deficit,

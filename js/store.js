@@ -3,6 +3,8 @@
 import { defaultSchedule, defaultLunchTimes, isValidTime } from './schedule.js';
 import { defaultReminderOptions } from './ics.js';
 import { defaultExercise, normalizeExercise, EXERCISES } from './exercise.js';
+import { normalizePrefs } from './plan.js';
+import { normalizeOverrides } from './menu-data.js';
 
 export const STORAGE_KEY = 'diet-app/v1';
 export const SCHEMA_VERSION = 1;
@@ -10,8 +12,9 @@ export const SCHEMA_VERSION = 1;
 export function defaultState() {
   return {
     schema: SCHEMA_VERSION,
-    // goalDate: 감량 목표일, planMode: 'date'(목표일 맞춤) | 'hard'(빡세게), goalStart*: 목표를 정한 날과 그때 체중
-    profile: { heightCm: '', age: '', sex: '', activity: 'sedentary', goalKg: '', waterGoalMl: '', goalDate: '', planMode: 'date', goalStartKg: '', goalStartDate: '' },
+    // goalDate: 감량 목표일, planMode: 'date'(목표일 맞춤) | 'hard'(빡세게) | 'priority'(목표일 우선), goalStart*: 목표를 정한 날과 그때 체중
+    // bodyFatPct: 체지방률(%, 선택). 넣으면 기초대사량을 Katch-McArdle로 계산한다.
+    profile: { heightCm: '', age: '', sex: '', activity: 'sedentary', goalKg: '', waterGoalMl: '', goalDate: '', planMode: 'date', goalStartKg: '', goalStartDate: '', bodyFatPct: '' },
     weights: [], // [{ date, kg }]
     foodLog: {}, // { 'YYYY-MM-DD': [기록 항목] }  항목 형식은 nutrition.js 참고
     water: {}, // { 'YYYY-MM-DD': ml }
@@ -23,6 +26,8 @@ export function defaultState() {
     reminders: defaultReminderOptions(),
     exercise: defaultExercise(), // 운동 가능 요일·횟수·시간·종류
     exerciseLog: {}, // { 'YYYY-MM-DD': [{ id, ex, minutes, gross, net }] }
+    // 식단 설정: 평일 점심 목표 kcal, 평일 아침 고정 조합('' = 날마다 바꾸기), 두유·요프로 값 고치기
+    mealPrefs: { lunchKcal: 500, weekdayBreakfast: 'bw01', foodOverrides: {} },
   };
 }
 
@@ -63,7 +68,7 @@ export function normalizeState(raw) {
 
   if (isObj(raw.schedule)) {
     const sc = { ...d.schedule };
-    for (const k of ['wake', 'breakfast', 'dinner', 'bed']) if (isValidTime(raw.schedule[k])) sc[k] = raw.schedule[k];
+    for (const k of ['wake', 'breakfast', 'dinner', 'bed', 'plan']) if (isValidTime(raw.schedule[k])) sc[k] = raw.schedule[k];
     if (Array.isArray(raw.schedule.lunchByMonth)) {
       const def = defaultLunchTimes();
       sc.lunchByMonth = def.map((t, i) => (isValidTime(raw.schedule.lunchByMonth[i]) ? raw.schedule.lunchByMonth[i] : t));
@@ -83,8 +88,9 @@ export function normalizeState(raw) {
       if (clean.length) s.exerciseLog[date] = clean;
     }
   }
-  if (!['date', 'hard'].includes(s.profile.planMode)) s.profile.planMode = 'date';
+  if (!['date', 'hard', 'priority'].includes(s.profile.planMode)) s.profile.planMode = 'date';
   if (s.profile.goalDate && !DATE_RE.test(s.profile.goalDate)) s.profile.goalDate = '';
+  if (isObj(raw.mealPrefs)) s.mealPrefs = { ...normalizePrefs(raw.mealPrefs), foodOverrides: normalizeOverrides(raw.mealPrefs.foodOverrides) };
   if (isObj(raw.reminders)) s.reminders = { ...d.reminders, ...pick(raw.reminders, Object.keys(d.reminders)) };
   return s;
 }

@@ -9,7 +9,7 @@
 export const EXERCISES = {
   walk_brisk: { label: '빠르게 걷기', met: 4.8, code: '17200', kind: 'aerobic', easy: 'walk' },
   walk: { label: '보통 걷기', met: 3.8, code: '17190', kind: 'aerobic', easy: null },
-  jog: { label: '조깅', met: 7.5, code: '12020', kind: 'aerobic', easy: 'walk_brisk' },
+  jog: { label: '조깅', met: 7.5, code: '12020', kind: 'aerobic', easy: 'walk_brisk', impact: 'high' },
   bike: { label: '실내 자전거', met: 6.8, code: '01200', kind: 'aerobic', easy: 'bike_easy' },
   bike_easy: { label: '실내 자전거 (가볍게)', met: 5.0, code: '01216', kind: 'aerobic', easy: null },
   elliptical: { label: '일립티컬', met: 5.0, code: '02048', kind: 'aerobic', easy: 'bike_easy' },
@@ -22,6 +22,11 @@ export const EXERCISES = {
 };
 export const AEROBIC_CHOICES = ['walk_brisk', 'walk', 'jog', 'bike', 'elliptical', 'swim', 'water_walk'];
 export const STRENGTH_CHOICES = ['strength', 'calisthenics'];
+
+// BMI 30 이상이면 충격이 큰 운동(달리기·점프류)을 기본 계획에서 빼고 빠르게 걷기로 바꾼다.
+// 근거: MSD 매뉴얼 '적절한 운동의 선택' — 걷기는 관절에 비교적 무리가 적고, 자전거·일립티컬은 충격이 적다.
+export const LOW_IMPACT_BMI = 30;
+export const isHighImpact = (id) => EXERCISES[id]?.impact === 'high';
 
 // 근력 운동은 주 2일 이상 (질병관리청 신체활동 지침, 대한비만학회 2020 지침: 주 2~4회), 한 번에 30분
 export const STRENGTH_DAYS = 2;
@@ -70,12 +75,15 @@ export function pickDays(days, n) {
  * 한 주 운동 계획.
  * 반환: { sessions, minutes, byWeekday: {0..6: [{id,label,minutes,met,code,gross,net}]}, weeklyGross, weeklyNet }
  */
-export function weekExercise(ex, level, kg) {
+export function weekExercise(ex, level, kg, lowImpact = false) {
   const byWeekday = {};
   for (let d = 0; d < 7; d++) byWeekday[d] = [];
   if (!level) return { sessions: 0, minutes: 0, byWeekday, weeklyGross: 0, weeklyNet: 0 };
   const days = pickDays(ex.days || [], level.sessions);
-  const swap = (id) => (ex.easy && EXERCISES[id].easy ? EXERCISES[id].easy : id);
+  const swap = (id) => {
+    const x = ex.easy && EXERCISES[id].easy ? EXERCISES[id].easy : id;
+    return lowImpact && isHighImpact(x) ? 'walk_brisk' : x;
+  };
   let weeklyGross = 0;
   let weeklyNet = 0;
   days.forEach((d, i) => {

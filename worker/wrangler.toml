@@ -12,3 +12,9 @@ crons = ["*/5 * * * *"]
 
 [vars]
 DRY_RUN = "0"
+
+# 자동 동기화(선택): 앱이 POST /sync로 보낸 설정·기록을 KV에 둔다. README '자동 동기화' 참고.
+# `uv run pywrangler kv namespace create SYNC_KV`로 만든 id를 넣고 아래 주석을 푼다. (KV가 없으면 CONFIG secret만 쓴다)
+# [[kv_namespaces]]
+# binding = "SYNC_KV"
+# id = "<만든 KV id>"

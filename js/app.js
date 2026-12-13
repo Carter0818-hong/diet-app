@@ -1,19 +1,21 @@
 // 화면. 계산·데이터 처리는 다른 모듈에 두고 여기서는 그리기와 이벤트만 한다.
 
 import { todayStr, addDays, formatKo, parseDateStr, weekday, WEEKDAY_KO } from './date.js';
-import { ACTIVITY_LEVELS, dailyCalories, waterGoalMl, latestWeight, bmi, MEAL_SPLIT } from './calc.js';
+import { ACTIVITY_LEVELS, dailyCalories, waterGoalMl, latestWeight, bmi, BMR_FORMULA_LABEL, BODY_FAT_MIN, BODY_FAT_MAX } from './calc.js';
 import { defaultLunchTimes, lunchTimeFor, isValidTime, toInputTime } from './schedule.js';
 import { buildReminderEvents, buildCalendar } from './ics.js';
-import { planDay, planWeek, swapMeal, swapDay } from './plan.js';
+import { planDay, planWeek, swapMeal, swapDay, shoppingList, shoppingText, outOfRange, normalizePrefs, DEFAULT_LUNCH_KCAL, WEEKDAY_BREAKFAST_ID } from './plan.js';
+import { expandMenus, EDITABLE_FOODS, normalizeOverrides } from './menu-data.js';
 import { MEAL_LABEL, MEAL_ORDER, GROUP_LABEL } from './meals.js';
 import { expandFoods, entryFromFood, entryCustom, entryTotals, amountLabel, sumTotals, searchFoods, nutrientsFor } from './nutrition.js';
 import { buildAskText } from './ask.js';
 import { telegramConfig } from './telegram-config.js';
 import { REFERENCES, APP_CHOICES } from './sources.js';
-import { goalPlan, plannedWeight, progress, MAX_DAILY_DEFICIT, MAX_DIET_DEFICIT } from './goal.js';
-import { EXERCISES, AEROBIC_CHOICES, STRENGTH_CHOICES, exerciseKcal, normalizeExercise } from './exercise.js';
+import { goalPlan, plannedWeight, progress, MAX_DAILY_DEFICIT, MAX_DIET_DEFICIT, WALK_MAX_MIN } from './goal.js';
+import { EXERCISES, AEROBIC_CHOICES, STRENGTH_CHOICES, exerciseKcal, normalizeExercise, isHighImpact } from './exercise.js';
 import { STORAGE_KEY, defaultState, normalizeState, exportJSON, importJSON, uid } from './store.js';
 import { APP_VERSION } from './version.js';
+import { parseCode, maskCode, buildPayload, createSyncer, loadSync, saveSync } from './sync.js';
 
 // ---------- 상태 ----------
 
@@ -31,7 +33,9 @@ const ui = {
 let FOODS = [];
 let FOODS_BY_ID = new Map();
 let FOODS_META = null;
-let MENUS = [];
+let MENU_DATA = null; // data/menus.json (간단식 재료 + 조합)
+let MENUS = []; // 펼친 조합 (설정의 두유·요프로 값 반영)
+let menusKey = '';
 let dataError = null;
 
 function load() {
@@ -49,6 +53,41 @@ function save() {
   } catch (e) {
     toast('저장하지 못했어요. 저장 공간을 확인해 주세요.');
   }
+  syncer.schedule(); // 연결돼 있으면 몇 초 뒤 발송기로 보낸다
+}
+
+// ---------- 자동 동기화 (연결 코드는 state와 다른 키에 저장: 백업 파일에 안 들어감) ----------
+let syncInfo = loadSync(localStorage);
+const syncer = createSyncer({
+  getCode: () => syncInfo.code,
+  getPayload: () => buildPayload(telegramConfig(state, { calories: calories(), waterGoal: waterGoal() }), state, todayStr()),
+  fetchImpl: (url, opts) => fetch(url, opts),
+  onStatus: (st) => {
+    if (st.state === 'ok') syncInfo = { ...syncInfo, lastAt: st.at, lastError: '' };
+    if (st.state === 'error') syncInfo = { ...syncInfo, lastError: st.error };
+    if (st.state !== 'sending') try { saveSync(localStorage, syncInfo); } catch { /* 저장 공간 없음 */ }
+    const el = document.getElementById('sync-status');
+    if (el) el.innerHTML = syncStatusText(st.state === 'sending');
+  },
+});
+
+function syncStatusText(sending = false) {
+  if (!syncInfo.code) return '연결 안 됨';
+  if (sending) return '보내는 중…';
+  const last = syncInfo.lastAt ? `마지막 동기화 ${new Date(syncInfo.lastAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : '아직 보내지 않음';
+  return `${last}${syncInfo.lastError ? ` · <span class="warn-text">${esc(syncInfo.lastError)}</span>` : ''}`;
+}
+
+function syncCard() {
+  const on = !!syncInfo.code;
+  return `<div class="card"><h2>자동 동기화 <span class="side">${on ? '연결됨' : '선택'}</span></h2>
+    <p class="small">발송기에 연결 코드를 한 번 붙여 넣으면, 설정·몸무게·목표·고른 메뉴와 오늘 기록한 섭취·물이 바뀔 때마다 자동으로 보내져 설정 복사를 다시 하지 않아도 돼요.</p>
+    ${on ? `<p class="small muted">${esc(maskCode(syncInfo.code))}</p>
+      <p class="small" id="sync-status">${syncStatusText()}</p>
+      <div class="btn-row"><button class="btn sm" data-action="sync-now">지금 보내기</button><button class="btn sm" data-action="sync-off">연결 끊기</button></div>`
+    : `<form id="sync-form"><label class="field"><span>연결 코드 (발송기 주소#토큰)</span><input type="password" name="code" autocomplete="off" spellcheck="false" placeholder="https://….workers.dev/sync#…"></label>
+      <button class="btn primary block">연결</button></form>`}
+    <p class="note">연결 코드는 이 기기에만 저장되고 백업 파일에는 들어가지 않아요. 만드는 방법은 README의 '자동 동기화'를 보세요.</p></div>`;
 }
 
 async function loadData() {
@@ -57,11 +96,21 @@ async function loadData() {
     FOODS_META = f.meta;
     FOODS = expandFoods(f);
     FOODS_BY_ID = new Map(FOODS.map((x) => [x.id, x]));
-    MENUS = m.menus;
+    MENU_DATA = m;
+    refreshMenus();
   } catch (e) {
     dataError = '음식 데이터를 불러오지 못했어요. 인터넷에 연결해 한 번 열어 주세요.';
   }
 }
+// 설정에서 두유·요프로 값을 바꾸면 조합 칼로리를 다시 계산한다
+function refreshMenus() {
+  if (!MENU_DATA) return;
+  const key = JSON.stringify(state.mealPrefs.foodOverrides || {});
+  if (key === menusKey && MENUS.length) return;
+  menusKey = key;
+  MENUS = expandMenus(MENU_DATA, state.mealPrefs.foodOverrides);
+}
+
 const ok = (r) => {
   if (!r.ok) throw new Error(r.status);
   return r.json();
@@ -100,11 +149,13 @@ function waterGoal() {
 }
 
 function allMenus() {
+  refreshMenus();
   return [...MENUS, ...state.customMenus];
 }
 
+// 그날의 권장 칼로리로 짠다 (목표일 계획은 날마다 다시 계산되므로 텔레그램 발송기와 같은 값을 쓰려면 날짜별로)
 function planOpts(date) {
-  const c = calories();
+  const c = calories(date >= todayStr() ? date : todayStr());
   return {
     menus: allMenus(),
     target: c ? c.target : 1800,
@@ -112,6 +163,7 @@ function planOpts(date) {
     workdays: state.schedule.workdays,
     pinned: state.pinned[date] || {},
     protein: !!(c && c.protein),
+    prefs: state.mealPrefs,
   };
 }
 
@@ -219,14 +271,14 @@ function viewHome() {
     for (const meal of MEAL_ORDER) {
       const m = p.meals[meal];
       if (!m) continue;
-      html += `<li><div class="main"><div class="meta">${MEAL_LABEL[meal]}${meal === 'lunch' && p.company ? ' · 회사' : ''}</div><div class="name">${esc(m.name)}${portionTag(m)}</div></div><div class="kcal">${fmt(m.kcal)}kcal</div></li>`;
+      html += `<li><div class="main"><div class="meta">${MEAL_LABEL[meal]}${meal === 'lunch' && p.company ? ' · 회사' : ''}</div><div class="small">${itemLines(m)}</div></div><div class="kcal">${fmt(m.kcal)}kcal</div></li>`;
     }
     html += `</ul><button class="btn block" data-action="tab" data-tab="plan">식단 자세히 보기</button></div>`;
   }
 
   html += `<div class="card"><h2>오늘 일정</h2><div class="schedule-line">
     <span><b>기상</b>${sc.wake}</span><span><b>아침</b>${sc.breakfast}</span><span><b>점심</b>${lunchTimeFor(sc, month)}</span>
-    <span><b>저녁</b>${sc.dinner}</span><span><b>취침</b>${sc.bed}</span></div></div>`;
+    <span><b>저녁</b>${sc.dinner}</span><span><b>내일 계획</b>${sc.plan}</span><span><b>취침</b>${sc.bed}</span></div></div>`;
 
   html += askCard();
   return html;
@@ -408,62 +460,97 @@ function openCustomQtySheet(entry) {
 
 function viewPlan() {
   let html = `<div class="page-head"><h1>식단</h1></div>
-    <div class="seg"><button data-action="plan-view" data-v="day" class="${ui.planView === 'day' ? 'on' : ''}">하루</button><button data-action="plan-view" data-v="week" class="${ui.planView === 'week' ? 'on' : ''}">일주일</button></div>`;
+    <div class="seg"><button data-action="plan-view" data-v="day" class="${ui.planView === 'day' ? 'on' : ''}">하루</button><button data-action="plan-view" data-v="tomorrow" class="${ui.planView === 'tomorrow' ? 'on' : ''}">내일 준비</button><button data-action="plan-view" data-v="week" class="${ui.planView === 'week' ? 'on' : ''}">일주일</button></div>`;
   if (!MENUS.length) return html + '<div class="empty">메뉴 데이터를 불러오는 중이에요…</div>';
   const c = calories();
   if (!c) html += '<div class="warn-box">내 정보를 넣기 전이라 하루 1,800kcal 기준으로 보여줘요.</div>';
-  html += ui.planView === 'day' ? planDayView() : planWeekView();
+  html += ui.planView === 'day' ? planDayView() : ui.planView === 'tomorrow' ? tomorrowView() : planWeekView();
   html += planSettingsCards();
   return html;
 }
 
-function planDayView() {
-  const d = ui.planDate;
+function planDayView(d = ui.planDate, { nav = true } = {}) {
   const opts = planOpts(d);
   const p = planDay(d, opts);
-  let html = dateNav(d, 'plan-date');
-  html += `<div class="card"><div class="row between"><div><div class="small muted">추천 합계 / 권장</div><div><span class="big-num">${fmt(p.total)}</span><span class="unit">/ ${fmt(opts.target)}kcal</span></div></div>
-    <span class="meal-tag ${p.company ? 'company' : ''}">${p.company ? '회사 가는 날' : '쉬는 날'}</span></div>
-    <p class="note">칼로리는 식약처 음식 영양성분 데이터(100g당 값 × 양)로 계산한 추정치예요. 권장 칼로리에 맞추려고 끼니마다 모든 재료 양을 같은 배수(0.75~2배)로 조절했어요. 1인분 양은 식당마다 달라요.</p>
-    ${p.left >= 150 ? `<div class="info-box">권장보다 ${fmt(p.left)}kcal 여유가 있어요. 과일·우유를 더해도 돼요.</div>` : ''}
-    <div class="btn-row"><button class="btn sm" data-action="swap-day">다른 식단 보기</button>${Object.keys(opts.pinned).length ? '<button class="btn sm" data-action="reset-day">처음 추천으로</button>' : ''}</div></div>`;
+  let html = nav ? dateNav(d, 'plan-date') : '';
+  html += `<div class="card"><div class="row between"><div><div class="small muted">계획 합계 / 권장</div><div><span class="big-num">${fmt(p.total)}</span><span class="unit">/ ${fmt(opts.target)}kcal</span></div></div>
+    <span class="meal-tag ${p.company ? 'company' : ''}">${p.company ? '평일 (회사)' : '주말·쉬는 날'}</span></div>
+    <p class="note">편의점·마트에서 바로 사거나 5분 안에 준비되는 재료만으로 짠 조합이에요. 칼로리는 식약처 영양성분 데이터 값의 합이고, 제품마다 다를 수 있어 포장 표시를 확인하세요.</p>
+    ${outOfRange(p) ? `<div class="warn-box">계획이 권장보다 ${fmt(Math.abs(p.left))}kcal ${p.left > 0 ? '적어요' : '많아요'} (±10% 밖). ${p.left > 0 ? '평일 점심 목표를 늘리거나 간식을 더해 보세요.' : '평일 점심 목표나 아침 고정 구성을 줄여 보세요.'}</div>` : p.left >= 150 ? `<div class="info-box">권장보다 ${fmt(p.left)}kcal 여유가 있어요.</div>` : ''}
+    <div class="btn-row"><button class="btn sm" data-action="swap-day" data-date="${d}">다른 식단 보기</button>${Object.keys(opts.pinned).length ? `<button class="btn sm" data-action="reset-day" data-date="${d}">처음 추천으로</button>` : ''}</div></div>`;
   for (const meal of MEAL_ORDER) {
     const m = p.meals[meal];
     if (meal === 'snack' && !m) continue;
-    html += mealCard(meal, m, p, !!opts.pinned[meal]);
+    html += mealCard(meal, m, p, !!opts.pinned[meal], d);
   }
   return html;
 }
 
-// 양 배수 표시 (1배면 표시하지 않음)
-function portionText(x) {
-  return `${x}배`;
+// 음식 하나: '두유 1팩(190ml) 125kcal', '바나나 100g 77kcal' (텔레그램 알림과 같은 표기)
+function itemText(it) {
+  if (typeof it === 'string') return esc(it);
+  const amount = /(g|ml)$/.test(it.label) ? '' : `(${fmt(it.amount)}${it.unit})`;
+  return `${esc(it.food)} ${esc(it.label)}${amount} <span class="muted">${fmt(it.kcal)}kcal</span>${it.edited ? ' <span class="muted">(직접 입력한 값)</span>' : ''}`;
 }
-function portionTag(m) {
-  return m.portion && m.portion !== 1 ? ` <span class="portion">×${m.portion}</span>` : '';
-}
-// 재료 양: 1배가 아니면 '반 공기 ×1.5 (150g)'처럼 늘어난 양을 보여준다
-function itemAmount(it, portion) {
-  if (!portion || portion === 1) return it.label;
-  return `${it.label} ×${portion}${it.amount != null ? ` (${fmt(it.amount)}${it.unit || 'g'})` : ''}`;
+function itemLines(m) {
+  return (m.items || []).map(itemText).join('<br>') || esc(m.name);
 }
 
-function mealCard(meal, m, p, pinned) {
+function mealCard(meal, m, p, pinned, d) {
   const label = `${MEAL_LABEL[meal]}${meal === 'snack' ? ' (선택)' : ''}`;
   if (!m) return `<div class="card meal-card"><div class="meal-head"><span class="meal-tag">${label}</span></div><div class="empty">조건에 맞는 메뉴가 없어요. 제외 음식을 줄이거나 메뉴를 추가해 주세요.</div></div>`;
-  const items = (m.items || [])
-    .map((it) => (typeof it === 'string' ? esc(it) : `${esc(it.food)} ${esc(itemAmount(it, m.portion))}${it.kcal != null ? ` <span class="muted">${fmt(it.kcal)}</span>` : ''}`))
-    .join('<br>');
+  const tag = meal === 'breakfast' && p.fixedBreakfast ? ' · 평일 고정' : meal === 'lunch' && p.company ? ' · 회사' : '';
   return `<div class="card meal-card">
-    <div class="meal-head"><span class="meal-tag ${meal === 'lunch' && p.company ? 'company' : ''}">${label}${meal === 'lunch' && p.company ? ' · 회사' : ''}${pinned ? '<span class="pin">고정</span>' : ''}</span><span class="kcal"><strong>${fmt(m.kcal)}kcal</strong></span></div>
-    <div class="meal-name">${esc(m.name)}${portionTag(m)}</div>
-    ${m.portion && m.portion !== 1 ? `<div class="small muted">양 ${portionText(m.portion)} · 1배 기준 ${fmt(m.baseKcal)}kcal</div>` : ''}
-    <div class="meal-items">${items}</div>
+    <div class="meal-head"><span class="meal-tag ${meal === 'lunch' && p.company ? 'company' : ''}">${label}${tag}${pinned ? '<span class="pin">고정</span>' : ''}</span><span class="kcal"><strong>${fmt(m.kcal)}kcal</strong></span></div>
+    <div class="meal-items">${itemLines(m)}</div>
     ${m.p != null ? `<div class="small muted" style="margin-top:4px">${macroLine(m)}</div>` : ''}
     ${m.tip ? `<div class="meal-tip">${esc(m.tip)}</div>` : ''}
-    ${m.custom ? '<div class="small muted">내가 추가한 메뉴 · 칼로리 직접 입력</div>' : ''}
-    <div class="btn-row"><button class="btn sm" data-action="swap-meal" data-meal="${meal}">다른 메뉴</button><button class="btn sm soft" data-action="eat-menu" data-meal="${meal}" data-id="${esc(m.id)}">먹었어요 (기록)</button></div>
+    ${m.custom ? `<div class="small muted">내 메뉴 · ${esc(m.name)} · 칼로리 직접 입력</div>` : ''}
+    <div class="btn-row"><button class="btn sm" data-action="swap-meal" data-meal="${meal}" data-date="${d}">다른 메뉴</button><button class="btn sm soft" data-action="eat-menu" data-meal="${meal}" data-id="${esc(m.id)}" data-date="${d}">먹었어요 (기록)</button></div>
   </div>`;
+}
+
+// 내일 준비: 텔레그램 20:00 알림과 같은 내용 (식단·운동·에너지·준비할 것)
+function tomorrowView() {
+  const d = addDays(todayStr(), 1);
+  const c = calories(d);
+  const p = planDay(d, planOpts(d));
+  const shop = shoppingList(p);
+  let html = `<div class="card"><h2>내일 · ${formatKo(d)} <span class="side">${p.company ? '평일' : '주말·쉬는 날'}</span></h2>${energyList(c, p)}</div>`;
+  if (c) html += exerciseDayCard(c, '내일');
+  html += `<div class="card"><h2>준비할 것 <span class="side">장보기</span></h2>${shop.length ? `<ul class="list small">${shop.map((x) => `<li><div class="main">${esc(shoppingText(x))}</div></li>`).join('')}</ul>` : '<div class="empty">준비할 것이 없어요</div>'}
+    <p class="note">텔레그램 발송기를 쓰면 전날 ${esc(state.schedule.plan)}에 같은 내용이 와요 (설정 → 하루 시간).</p></div>`;
+  html += planDayView(d, { nav: false });
+  return html;
+}
+
+// 권장·계획 섭취, 기초대사량, 유지 칼로리, 운동, 순 적자 (계획 기준. 실제 섭취는 오늘 화면의 기록으로 봐요)
+function energyList(c, p) {
+  const row = (l, v, cls = '') => `<li class="${cls}"><div class="main">${l}</div><div>${v}</div></li>`;
+  const k = (n) => `${fmt(n)}kcal`;
+  if (!c) return `<ul class="list small cal-table">${row('계획 섭취 (추천 식단 합계)', k(p.total))}</ul>`;
+  const ex = c.todayExercise;
+  const gross = ex.reduce((a, x) => a + x.gross, 0);
+  const net = ex.reduce((a, x) => a + x.net, 0);
+  return `<ul class="list small cal-table">
+    ${row('권장 섭취', k(c.target))}
+    ${row('계획 섭취 (추천 식단 합계)', k(p.total))}
+    ${row(`기초대사량 <span class="muted">${esc(BMR_FORMULA_LABEL[c.bmrFormula] || '')}</span>`, k(c.bmr))}
+    ${row('유지 칼로리 (운동 제외)', k(c.tdee))}
+    ${row('운동 소비 (예상)', ex.length ? k(gross) : '쉬는 날')}
+    ${row('예상 순 적자 (유지 + 운동 몫 − 계획 섭취)', k(c.tdee + net - p.total), 'sum')}
+  </ul>`;
+}
+
+function exerciseDayCard(c, when) {
+  const ex = c.todayExercise;
+  return `<div class="card"><h2>${when} 운동 <span class="side">${ex.length ? `약 ${fmt(ex.reduce((a, x) => a + x.gross, 0))}kcal` : '쉬는 날'}</span></h2>
+    ${ex.length ? `<ul class="list small">${ex.map((x) => `<li><div class="main">${esc(x.label)} ${x.minutes}분</div><div class="kcal">약 ${fmt(x.gross)}kcal</div></li>`).join('')}</ul>` : '<div class="empty">운동 쉬는 날이에요</div>'}
+    ${c.lowImpact ? lowImpactNote() : ''}</div>`;
+}
+
+function lowImpactNote() {
+  return `<div class="info-box small">BMI 30 이상이라 달리기·점프 대신 관절 충격이 적은 운동(걷기·실내 자전거·수영·기구 근력)으로 짰어요. 심장·간·신장 질환이 있거나 약을 먹고 있으면 새 운동을 시작하기 전에 의사와 상담하세요. <span class="muted">(MSD 매뉴얼)</span> <button class="link-btn" data-action="sources">출처</button></div>`;
 }
 
 function planWeekView() {
@@ -475,20 +562,43 @@ function planWeekView() {
     const { m, d } = parseDateStr(p.date);
     html += `<button class="week-row ${p.date === start ? 'today' : ''}" data-action="open-day" data-date="${p.date}">
       <div class="d">${m}/${d}<small>${WEEKDAY_KO[weekday(p.date)]}${p.company ? ' · 회사' : ''}</small></div>
-      <div class="m">${['breakfast', 'lunch', 'dinner'].map((k) => `<div><b>${MEAL_LABEL[k]}</b>${esc(p.meals[k]?.name || '–')}${p.meals[k] ? portionTag(p.meals[k]) : ''}</div>`).join('')}</div>
+      <div class="m">${['breakfast', 'lunch', 'dinner'].map((k) => `<div><b>${MEAL_LABEL[k]}</b>${esc(p.meals[k]?.name || '–')}${p.meals[k] ? ` <span class="muted">${fmt(p.meals[k].kcal)}</span>` : ''}</div>`).join('')}</div>
       <div class="kcal small">${fmt(p.total)}</div></button>`;
   }
-  return html + '<p class="note">칼로리는 식약처 데이터로 계산한 추정치예요.</p></div>';
+  return html + '<p class="note">칼로리는 식약처 영양성분 데이터 값의 합이에요.</p></div>';
+}
+
+// 식단 설정: 평일 점심 목표, 평일 아침 고정, 두유·요프로 값
+function mealPrefsCard() {
+  const mp = state.mealPrefs;
+  const foods = MENU_DATA ? MENU_DATA.foods : {};
+  const ov = mp.foodOverrides || {};
+  const fixedOpt = MENUS.find((m) => m.id === WEEKDAY_BREAKFAST_ID);
+  const foodRow = (k) => {
+    const f = foods[k];
+    if (!f) return '';
+    const o = ov[k] || {};
+    const check = k === 'soymilk'
+      ? '<span class="warn-text">포장 표시 확인 필요</span> · 기준 제품 매일두유 오리지널 190ml(식약처 가공식품 DB). 마시는 두유가 다르면 포장의 값을 넣어 주세요.'
+      : `식약처 가공식품 DB 값 (${esc(f.ref)} ${f.amount}${f.unit})`;
+    return `<div class="field"><span>${esc(f.name)} ${esc(f.label)} <span class="muted small">기본 ${fmt(f.kcal)}kcal · 단백질 ${f.p}g</span></span>
+      <div class="grid2"><label class="field"><span class="small">kcal</span><input type="number" name="ov-${k}-kcal" value="${o.kcal ?? ''}" min="1" max="2000" inputmode="numeric" placeholder="${f.kcal}"></label>
+      <label class="field"><span class="small">단백질 g</span><input type="number" name="ov-${k}-p" value="${o.p ?? ''}" min="0" max="200" step="0.1" inputmode="decimal" placeholder="${f.p}"></label></div>
+      <p class="note" style="margin-top:0">${check}</p></div>`;
+  };
+  return `<div class="card"><h2>식단 설정</h2><form id="meal-prefs-form">
+    <label class="field"><span>평일 점심 목표 (kcal)</span><input type="number" name="lunchKcal" value="${mp.lunchKcal}" min="200" max="1500" step="10" inputmode="numeric"></label>
+    <p class="note" style="margin-top:0">평일(회사 가는 날) 점심은 샐러드팩 또는 샌드위치 + 단백질(닭가슴살·두유·견과·단백질바) 조합을 이 칼로리 ±7.5% 안에서 골라요. 남는 칼로리는 저녁·간식으로 가요.</p>
+    <label class="field"><span>평일 아침</span><select name="weekdayBreakfast">
+      <option value="${WEEKDAY_BREAKFAST_ID}" ${mp.weekdayBreakfast === WEEKDAY_BREAKFAST_ID ? 'selected' : ''}>고정: ${fixedOpt ? `${esc(fixedOpt.name)} (${fmt(fixedOpt.kcal)}kcal)` : '두유 + 요프로 블루베리'}</option>
+      <option value="" ${mp.weekdayBreakfast === '' ? 'selected' : ''}>날마다 바꾸기 (권장의 25%)</option></select></label>
+    ${EDITABLE_FOODS.map(foodRow).join('')}
+    <button class="btn primary block">식단 설정 저장</button>
+    <p class="note">비우면 기본값(식약처 값)을 써요. 바꾼 값은 텔레그램 설정 복사에도 들어가요.</p></form></div>`;
 }
 
 function planSettingsCards() {
-  let html = `<div class="card"><h2>회사 점심 고르는 요령</h2><ul class="small" style="padding-left:18px;margin:0">
-    <li>면류의 기름진 국물은 남기기 <span class="muted">(영등포구 보건소)</span></li>
-    <li>튀김·볶음보다 구이·찜·무침 반찬 고르기, 채소 먼저 먹기 <span class="muted">(당뇨병 2022 영양요법 논문)</span></li>
-    <li>채소 반찬은 끼니마다 2가지 이상 <span class="muted">(식품구성자전거)</span></li>
-    <li>매일 메뉴를 바꿔 고르고, 뷔페식은 조금씩 담아도 합하면 많다는 점 기억하기 <span class="muted">(영등포구 보건소)</span></li>
-  </ul><button class="link-btn" data-action="sources">출처 보기</button></div>`;
-
+  let html = mealPrefsCard();
   html += `<div class="card"><h2>먹지 않는 음식</h2>
     <div class="chips">${state.dislikes.map((w, i) => `<span class="chip">${esc(w)}<button class="x" data-action="dislike-del" data-i="${i}" aria-label="${esc(w)} 삭제">×</button></span>`).join('') || '<span class="small muted">없음</span>'}</div>
     <form id="dislike-form" class="row" style="margin-top:10px"><input class="grow" type="text" name="w" maxlength="20" placeholder="예: 오이, 고등어" style="flex:1"><button class="btn">추가</button></form>
@@ -574,6 +684,12 @@ function goalMessage(c) {
         안전 범위 안 가장 빠른 계획으로 짰어요: <strong>목표일에 약 ${kgFmt(c.weightAtGoalDate)}</strong>, 목표 체중은 <strong>${formatKo(c.reachDate, { withYear: true })}</strong>쯤이에요. 목표일을 이날로 바꾸는 걸 권해요.</div>`;
     case 'hard':
       return `<div class="info-box"><strong>빡세게:</strong> 안전 범위(주 1kg, 식단 하루 −${fmt(MAX_DIET_DEFICIT)}kcal, 섭취 ${fmt(c.floor)}kcal 이상, 운동 설정 범위) 안에서 가장 빠른 계획이에요. ${kgw(c.kgPerWeek)} 속도로 목표 체중은 <strong>${formatKo(c.reachDate, { withYear: true })}</strong>쯤${c.goalDate && c.daysLeft > 0 ? `, 목표일엔 약 ${kgFmt(c.weightAtGoalDate)}` : ''}. 단백질이 많은 메뉴 위주로 추천해요.</div>`;
+    case 'priority':
+    case 'priorityShort':
+      return `<div class="${c.status === 'priority' ? 'info-box' : 'warn-box'}"><strong>목표일 우선:</strong> ${c.status === 'priority'
+        ? `목표일에 목표 체중이 되도록 짰어요 (지금 ${kgw(c.kgPerWeek)}).`
+        : `가장 센 계획(섭취 ${fmt(c.floor)}kcal · 운동 최대 · 매일 걷기 ${c.walkMax}분)으로도 목표일엔 <strong>약 ${kgFmt(c.weightAtGoalDate)}</strong>예요.${c.reachDate ? ` 목표 체중은 <strong>${formatKo(c.reachDate, { withYear: true })}</strong>쯤.` : ''}`}
+        섭취 ${fmt(c.target)}kcal${c.walkMinutes ? ` + 매일 걷기 ${c.walkMinutes}분` : ''} + 주 ${c.exercise.sessions}회 × ${c.exercise.minutes}분 운동. 체중이 줄면 기초대사량·운동 소비도 줄어드는 것을 주마다 반영했어요.</div>${priorityWarn()}`;
     case 'today':
       return `<div class="warn-box"><strong>오늘이 목표일이에요.</strong> 목표까지 ${kgFmt(c.weightKg - c.goalKg)} 남았어요. 지금은 완만한 계획으로 계산해요. 새 목표일을 정해 주세요${c.suggestDate ? ` (안전 범위 안 가장 빠르면 ${formatKo(c.suggestDate, { withYear: true })}쯤)` : ''}.</div>`;
     case 'passed':
@@ -585,6 +701,11 @@ function goalMessage(c) {
     default:
       return `<div class="info-box">목표일을 정하면 그날 목표 체중이 되도록 식단과 운동을 계산해요. 지금은 완만한 계획(${kgw(c.kgPerWeek)})이에요. <button class="link-btn" data-action="tab" data-tab="settings">목표일 정하기</button></div>`;
   }
+}
+
+// 목표일 우선 경고 (출처: 설정 → 출처 화면의 NIDDK·Janssen 2023·AAFP)
+function priorityWarn() {
+  return `<div class="warn-box small">⚠️ 빠르게 빼면 <strong>근육 손실</strong>(근력 운동과 단백질로 줄이기)과 <strong>담석</strong> 위험이 커질 수 있어요. 운동 중 가슴 통증·압박감, 숨쉬기 힘듦, 식은땀, 어지럼·메스꺼움, 심한 관절 통증이 있으면 바로 멈추고 의사와 상의하세요. <button class="link-btn" data-action="sources">출처</button></div>`;
 }
 
 function goalCard(c, full) {
@@ -622,7 +743,7 @@ function weeksCard(c) {
       return `<li><div class="main">${i + 1}주차 · ${formatKo(w.date)}${mark}</div><div class="kcal">${kgFmt(w.kg)}</div></li>`;
     })
     .join('')}</ul>${c.weeks.length > rows.length ? '<p class="note">이후 생략</p>' : ''}
-    <p class="note">지금 계획(하루 적자 약 ${fmt(c.totalDeficit)}kcal)을 지키면 예상되는 체중이에요. 1kg ≈ 7,700kcal는 근사치라 실제와 다를 수 있고, 몸무게를 기록할 때마다 다시 계산해요.</p></div>`;
+    <p class="note">${c.priority ? '체중이 줄면 기초대사량·유지 칼로리·운동 소비도 줄어드는 것을 주마다 다시 계산한 예상 체중이에요.' : `지금 계획(하루 적자 약 ${fmt(c.totalDeficit)}kcal)을 지키면 예상되는 체중이에요.`} 1kg ≈ 7,700kcal는 근사치라 실제와 다를 수 있고, 몸무게를 기록할 때마다 다시 계산해요.</p></div>`;
 }
 
 const exLabel = (id) => EXERCISES[id]?.label || id;
@@ -644,6 +765,7 @@ function exerciseCard(c) {
   return `<div class="card"><h2>이번 주 운동 계획 <span class="side">주 ${w.sessions}회 × ${w.minutes}분</span></h2>
     <ul class="list ex-week">${days}</ul>
     <p class="note">소비 칼로리는 MET × 체중 × 시간으로 낸 추정치예요(2024 Compendium). 한 주 약 ${fmt(w.weeklyGross)}kcal, 그중 쉴 때 몫(1 MET)을 뺀 ${fmt(w.weeklyNet)}kcal만 적자에 넣어요. 근력 운동은 주 2회, 같은 부위는 하루 이상 쉬어요. 강도는 천천히 올리고 준비·정리 운동을 하세요(질병관리청). ${state.exercise.easy ? '지금은 쉬운 대안으로 짰어요.' : ''}</p>
+    ${c.lowImpact ? lowImpactNote() : ''}
     <button class="btn link-btn" data-action="tab" data-tab="settings">운동 요일·시간·종류 바꾸기</button>
     <h3 style="margin-top:12px">오늘 운동 기록</h3>
     ${logs.length ? `<ul class="list">${logs.map((x, i) => `<li><div class="main">${esc(exLabel(x.ex))} ${x.minutes}분</div><div class="kcal">약 ${fmt(x.gross)}kcal</div><button class="icon-btn" data-action="ex-del" data-i="${i}" aria-label="삭제">×</button></li>`).join('')}</ul>` : '<p class="small muted">아직 기록이 없어요</p>'}
@@ -672,7 +794,7 @@ function calorieDetailCard(c) {
     const planNet = c.tdee - c.target + planEx.net;
     const actNet = c.tdee - eaten + act.net;
     body = `<ul class="list small cal-table">
-      ${row('기초대사량 (BMR)', k(c.bmr))}
+      ${row(`기초대사량 (BMR) <span class="muted">${esc(BMR_FORMULA_LABEL[c.bmrFormula])}</span>`, k(c.bmr))}
       ${row('활동대사량 (평소 생활, 운동 제외)', k(c.activityKcal))}
       ${row('= 유지 칼로리 (TDEE)', k(c.tdee), 'sum')}
       ${row('섭취 · 권장 / 실제', `${k(c.target)} / ${eaten ? k(eaten) : '기록 없음'}`)}
@@ -704,7 +826,7 @@ function calorieDetailCard(c) {
   return `<div class="card"><h2>칼로리 상세</h2>${seg}${body}
     <details class="small" style="margin-top:8px"><summary>계산식</summary>
     <ul style="padding-left:18px">
-      <li>기초대사량 = 10×체중 + 6.25×키 − 5×나이 ${state.profile.sex === 'female' ? '− 161' : '+ 5'} (Mifflin-St Jeor)</li>
+      <li>${c.bmrFormula === 'katch' ? '기초대사량 = 370 + 21.6 × 제지방량(kg), 제지방량 = 체중 × (1 − 체지방률) (Katch-McArdle, 체지방률을 넣었을 때)' : `기초대사량 = 10×체중 + 6.25×키 − 5×나이 ${state.profile.sex === 'female' ? '− 161' : '+ 5'} (Mifflin-St Jeor, 체지방률을 넣으면 Katch-McArdle)`}</li>
       <li>유지 칼로리 = 기초대사량 × 활동 계수(운동을 뺀 평소 생활). 활동대사량 = 유지 칼로리 − 기초대사량</li>
       <li>운동 소비 = MET × 체중(kg) × 시간(h). 적자에는 (MET − 1) × 체중 × 시간만 넣어요. 쉴 때의 1 MET는 유지 칼로리에 이미 있어서, 그대로 더하면 두 번 세게 돼요.</li>
       <li>순 적자 = 유지 칼로리 − 섭취 + 운동 몫. 예상 감량 = 순 적자 ÷ 7,700kcal/kg (근사치)</li>
@@ -754,8 +876,10 @@ function viewSettings() {
     <label class="field"><span>활동량 (운동은 빼고 평소 생활 기준)</span><select name="activity">${ACTIVITY_LEVELS.map((a) => `<option value="${a.id}" ${p.activity === a.id ? 'selected' : ''}>${a.label}</option>`).join('')}</select></label>
     <label class="field"><span>감량 목표일 (비우면 완만하게)</span><input type="date" name="goalDate" value="${esc(p.goalDate)}" min="${todayStr()}"></label>
     <div class="field"><span class="small muted">강도</span>
-      <div class="seg" style="margin-top:4px"><button type="button" data-action="plan-mode" data-v="date" class="${p.planMode !== 'hard' ? 'on' : ''}">목표일 맞춤</button><button type="button" data-action="plan-mode" data-v="hard" class="${p.planMode === 'hard' ? 'on' : ''}">빡세게</button></div>
-      <p class="note" style="margin-top:0">목표일 맞춤: 목표일에 목표 체중이 되도록 식단과 운동을 역산해요. 빡세게: 안전 범위(주 1kg, 섭취 하한) 안에서 가장 빠르게, 단백질 많은 메뉴 위주로.</p></div>
+      <div class="seg" style="margin-top:4px"><button type="button" data-action="plan-mode" data-v="date" class="${!['hard', 'priority'].includes(p.planMode) ? 'on' : ''}">목표일 맞춤</button><button type="button" data-action="plan-mode" data-v="hard" class="${p.planMode === 'hard' ? 'on' : ''}">빡세게</button><button type="button" data-action="plan-mode" data-v="priority" class="${p.planMode === 'priority' ? 'on' : ''}">목표일 우선</button></div>
+      <p class="note" style="margin-top:0">목표일 맞춤: 목표일에 목표 체중이 되도록 식단과 운동을 역산해요. 빡세게: 안전 범위(주 1kg, 섭취 하한) 안에서 가장 빠르게, 단백질 많은 메뉴 위주로. 목표일 우선: 주 1kg 상한을 풀고 섭취 하한만 지켜요. 운동 최대치 + 매일 걷기(하루 최대 ${WALK_MAX_MIN}분)로 채워요. 근육 손실·담석 위험이 커질 수 있어요.</p></div>
+    <label class="field"><span>체지방률 % (선택, 체성분계 값)</span><input type="number" name="bodyFatPct" value="${esc(p.bodyFatPct)}" min="${BODY_FAT_MIN}" max="${BODY_FAT_MAX}" step="0.1" inputmode="decimal" placeholder="비우면 Mifflin-St Jeor"></label>
+    <p class="note" style="margin-top:0">기초대사량 공식: <strong>${esc(BMR_FORMULA_LABEL[calories()?.bmrFormula || 'mifflin'])}</strong>${calories() ? ` · ${fmt(calories().bmr)}kcal` : ''}. 체지방률을 넣으면 Katch-McArdle로 계산하고, 몸무게를 새로 기록하면 그 체중으로 다시 계산해요.</p>
     <label class="field"><span>물 목표 (ml, 비우면 체중으로 계산: 지금 ${fmt(waterGoalMl(w))}ml)</span><input type="number" name="waterGoalMl" value="${esc(p.waterGoalMl)}" min="500" max="6000" step="100" inputmode="numeric" placeholder="자동"></label>
     <button class="btn primary block">저장</button>
     <p class="note">정보는 이 기기(브라우저)에만 저장돼요. 몸무게를 바꾸면 오늘 날짜로 체중 기록이 남아요.</p></form></div>`;
@@ -771,7 +895,7 @@ function viewSettings() {
       <label class="field"><span>한 번 최소</span><select name="minutesMin">${opt([20, 30, 40, 50, 60, 70, 80, 90, 100, 120], ex.minutesMin, (v) => `${v}분`)}</select></label>
       <label class="field"><span>한 번 최대</span><select name="minutesMax">${opt([20, 30, 40, 50, 60, 70, 80, 90, 100, 120], ex.minutesMax, (v) => `${v}분`)}</select></label>
     </div>
-    <label class="field"><span>유산소 종류</span><select name="aerobic">${opt(AEROBIC_CHOICES, ex.aerobic, (v) => `${exLabel(v)} (MET ${EXERCISES[v].met})`)}</select></label>
+    <label class="field"><span>유산소 종류</span><select name="aerobic">${opt(AEROBIC_CHOICES, ex.aerobic, (v) => `${exLabel(v)} (MET ${EXERCISES[v].met})${isHighImpact(v) && calories()?.lowImpact ? ' · BMI 30 이상이면 빠르게 걷기로 계획' : ''}`)}</select></label>
     <label class="field"><span>근력 운동 종류</span><select name="strength">${opt(STRENGTH_CHOICES, ex.strength, (v) => `${exLabel(v)} (MET ${EXERCISES[v].met})`)}</select></label>
     <label class="check"><input type="checkbox" name="easy" ${ex.easy ? 'checked' : ''}><span class="grow">아프거나 힘들어요 (쉬운 운동으로 바꾸기)</span></label>
     <button class="btn primary block">운동 저장</button>
@@ -783,6 +907,7 @@ function viewSettings() {
       <label class="field"><span>아침</span><input type="time" name="breakfast" value="${toInputTime(sc.breakfast)}"></label>
       <label class="field"><span>저녁</span><input type="time" name="dinner" value="${toInputTime(sc.dinner)}"></label>
       <label class="field"><span>취침 (00:00 = 자정)</span><input type="time" name="bed" value="${toInputTime(sc.bed)}"></label>
+      <label class="field"><span>내일 계획 알림 (텔레그램)</span><input type="time" name="plan" value="${toInputTime(sc.plan)}"></label>
     </div>
     <div class="field"><span class="small muted">회사 가는 요일 (점심 추천이 회사 메뉴로 바뀌어요)</span>
       <div class="chips" style="margin-top:4px">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<button type="button" class="chip ${sc.workdays.includes(d) ? 'on' : ''}" data-action="workday" data-d="${d}">${WEEKDAY_KO[d]}</button>`).join('')}</div></div>
@@ -793,10 +918,11 @@ function viewSettings() {
     <button class="btn primary block">시간 저장</button></form></div>`;
 
   const evs = reminderEvents();
+  html += syncCard();
   html += `<div class="card"><h2>알림</h2>
     <p class="small">기본 알림은 <strong>텔레그램 봇</strong>으로 받아요. 발송기(Cloudflare Workers)는 저장소의 <code>worker/</code>에 있고, 설정 방법은 README에 있어요.</p>
     <button class="btn block" data-action="tg-config">텔레그램 발송기용 설정 복사</button>
-    <p class="note">권장 칼로리·물 목표·시간·제외 음식을 JSON으로 복사해요. Workers의 <code>CONFIG</code> secret에 붙여 넣으세요. 봇 토큰과 chat ID는 여기에 들어가지 않아요.</p>
+    <p class="note">권장 칼로리·기초대사량·유지 칼로리·물 목표·시간·식단 설정·제외 음식을 JSON으로 복사해요. Workers의 <code>CONFIG</code> secret에 붙여 넣으세요. 봇 토큰과 chat ID는 여기에 들어가지 않아요.</p>
     <details style="margin-top:8px"><summary>예비 수단: 아이폰 캘린더(.ics)로 받기</summary>
     ${[['breakfast', '아침 식사'], ['lunch', '점심 식사 (달별 시간)'], ['dinner', '저녁 식사'], ['water', '물 마시기'], ['bed', '잘 준비']]
       .map(([k, l]) => `<label class="check"><input type="checkbox" data-rem="${k}" ${rm[k] ? 'checked' : ''}><span class="grow">${l}</span></label>`)
@@ -819,6 +945,7 @@ function viewSettings() {
 
   html += `<div class="card"><h2>출처와 앱 정보</h2>
     <p class="small">음식 칼로리: ${FOODS_META ? `${esc(FOODS_META.name)} (데이터 기준일 ${esc(FOODS_META.baseDate)}, ${fmt(FOODS_META.count)}개 음식)` : '불러오는 중'}</p>
+    <p class="small">추천 식단 재료: 식약처 가공식품·원재료성식품·음식 표준데이터 ${MENU_DATA ? `(재료 ${Object.keys(MENU_DATA.foods).length}가지, 조합 ${fmt(MENU_DATA.menus.length)}개)` : ''}</p>
     <button class="btn block" data-action="sources">출처·계산 방법 보기</button>
     <p class="note">버전 ${APP_VERSION} <button class="link-btn" data-action="check-update">업데이트 확인</button></p></div>`;
   return html;
@@ -828,7 +955,8 @@ function reminderEvents() {
   const c = calories();
   const t = todayStr();
   const ctx = { today: t, budgets: null, waterGoalMl: waterGoal() };
-  if (c) ctx.budgets = Object.fromEntries(Object.entries(MEAL_SPLIT).map(([k, r]) => [k, Math.round((c.target * r) / 10) * 10]));
+  // 오늘 계획의 끼니 예산 (평일 아침 고정·평일 점심 목표 반영)
+  if (c && MENU_DATA) ctx.budgets = planDay(t, planOpts(t)).budgets;
   return buildReminderEvents(state.schedule, state.reminders, ctx);
 }
 
@@ -1001,24 +1129,24 @@ document.addEventListener('click', async (ev) => {
       ui.planView = 'day';
       return render();
     case 'swap-meal': {
-      const d = ui.planDate;
+      const d = el.dataset.date || ui.planDate;
       state.pinned[d] = swapMeal(d, planOpts(d), el.dataset.meal);
       save();
       return render();
     }
     case 'swap-day': {
-      const d = ui.planDate;
+      const d = el.dataset.date || ui.planDate;
       state.pinned[d] = swapDay(d, planOpts(d));
       save();
       render();
       return toast('다른 조합으로 바꿨어요');
     }
     case 'reset-day':
-      delete state.pinned[ui.planDate];
+      delete state.pinned[el.dataset.date || ui.planDate];
       save();
       return render();
     case 'eat-menu':
-      return eatMenu(el.dataset.meal, el.dataset.id);
+      return eatMenu(el.dataset.meal, el.dataset.id, el.dataset.date || ui.planDate);
     case 'dislike-del':
       state.dislikes.splice(Number(el.dataset.i), 1);
       save();
@@ -1037,7 +1165,7 @@ document.addEventListener('click', async (ev) => {
       el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
       return save();
     case 'plan-mode':
-      state.profile.planMode = el.dataset.v === 'hard' ? 'hard' : 'date';
+      state.profile.planMode = ['hard', 'priority'].includes(el.dataset.v) ? el.dataset.v : 'date';
       el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
       return save();
     case 'ex-day': {
@@ -1084,6 +1212,17 @@ document.addEventListener('click', async (ev) => {
       return openAsk();
     case 'sources':
       return openSources();
+    case 'sync-now': {
+      const r = await syncer.sendNow();
+      return toast(r.ok ? '보냈어요' : r.error || '보내지 못했어요');
+    }
+    case 'sync-off':
+      if (!confirm('자동 동기화 연결을 끊을까요? 발송기는 마지막으로 받은 설정을 계속 써요.')) return;
+      syncer.cancel();
+      syncInfo = { code: '', lastAt: 0, lastError: '' };
+      saveSync(localStorage, syncInfo);
+      render();
+      return toast('연결을 끊었어요');
     case 'tg-config': {
       const okc = await copyText(JSON.stringify(telegramConfig(state, { calories: calories(), waterGoal: waterGoal() }), null, 2));
       return toast(okc ? '발송기 설정을 복사했어요' : '복사하지 못했어요');
@@ -1153,14 +1292,14 @@ document.addEventListener('input', (ev) => {
   }
 });
 
-document.addEventListener('submit', (ev) => {
+document.addEventListener('submit', async (ev) => {
   const f = ev.target;
   ev.preventDefault();
   const fd = new FormData(f);
   const t = todayStr();
   if (f.id === 'profile-form') {
     const prevGoal = [String(state.profile.goalKg), state.profile.goalDate];
-    for (const k of ['heightCm', 'age', 'goalKg', 'waterGoalMl']) state.profile[k] = fd.get(k) === '' ? '' : Number(fd.get(k));
+    for (const k of ['heightCm', 'age', 'goalKg', 'waterGoalMl', 'bodyFatPct']) state.profile[k] = fd.get(k) === '' ? '' : Number(fd.get(k));
     state.profile.activity = fd.get('activity');
     const kg = Number(fd.get('weightKg'));
     if (kg > 0 && kg !== currentWeight()) upsertWeight(t, kg);
@@ -1204,9 +1343,30 @@ document.addEventListener('submit', (ev) => {
     const c = calories();
     return toast(c ? `기록했어요 · 권장 ${fmt(c.target)}kcal로 다시 계산` : '기록했어요');
   }
+  if (f.id === 'sync-form') {
+    const code = String(fd.get('code') || '').trim();
+    if (!parseCode(code)) return toast('연결 코드 형식이 아니에요 (https://주소/sync#토큰, 토큰 32자 이상)');
+    syncInfo = { code, lastAt: 0, lastError: '' };
+    saveSync(localStorage, syncInfo);
+    render();
+    const r = await syncer.sendNow();
+    return toast(r.ok ? '연결했어요 · 보냈어요' : `연결은 저장했어요 · ${r.error || '보내지 못했어요'}`);
+  }
+  if (f.id === 'meal-prefs-form') {
+    const ov = {};
+    for (const k of EDITABLE_FOODS) ov[k] = { kcal: String(fd.get(`ov-${k}-kcal`) || ''), p: String(fd.get(`ov-${k}-p`) || '') };
+    const lunch = Math.round(Number(fd.get('lunchKcal')));
+    state.mealPrefs = {
+      ...normalizePrefs({ lunchKcal: lunch, weekdayBreakfast: String(fd.get('weekdayBreakfast') ?? WEEKDAY_BREAKFAST_ID) }),
+      foodOverrides: normalizeOverrides(ov),
+    };
+    save();
+    render();
+    return toast(state.mealPrefs.lunchKcal === lunch ? '식단 설정을 저장했어요' : `점심 목표는 200~1,500kcal로 넣어 주세요 (지금 ${fmt(state.mealPrefs.lunchKcal)}kcal)`);
+  }
   if (f.id === 'schedule-form') {
     const sc = state.schedule;
-    for (const k of ['wake', 'breakfast', 'dinner']) if (isValidTime(fd.get(k))) sc[k] = fd.get(k);
+    for (const k of ['wake', 'breakfast', 'dinner', 'plan']) if (isValidTime(fd.get(k)) && fd.get(k) !== '24:00') sc[k] = fd.get(k);
     const bed = fd.get('bed');
     if (isValidTime(bed)) sc.bed = bed === '00:00' ? '24:00' : bed;
     const bad = [];
@@ -1257,19 +1417,18 @@ function upsertWeight(date, kg) {
   state.weights = state.weights.filter((w) => w.date !== date).concat({ date, kg: Math.round(kg * 10) / 10 }).sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
-function eatMenu(meal, id) {
-  const d = ui.planDate;
-  // 화면에 보인 양(배수 조절한 값)으로 기록한다
+function eatMenu(meal, id, d = ui.planDate) {
   const planned = MENUS.length ? planDay(d, planOpts(d)).meals[meal] : null;
   const m = planned && planned.id === id ? planned : allMenus().find((x) => x.id === id);
   if (!m) return;
   const list = (state.foodLog[d] = state.foodLog[d] || []);
-  for (const it of m.items || []) {
-    if (typeof it === 'object' && it.foodId && FOODS_BY_ID.has(it.foodId)) {
-      list.push(entryFromFood(FOODS_BY_ID.get(it.foodId), { meal, amount: it.amount, id: uid() }));
+  if (m.custom) list.push(entryCustom({ id: uid(), meal, name: m.name, kcal: m.kcal }));
+  else {
+    // 간단식 재료 하나씩 (식약처 값 그대로, 설정에서 고친 값이면 그 값)
+    for (const it of m.items || []) {
+      if (typeof it === 'object') list.push(entryCustom({ id: uid(), meal, name: `${it.food} ${it.label}`, kcal: it.kcal, p: it.p }));
     }
   }
-  if (m.custom) list.push(entryCustom({ id: uid(), meal, name: m.name, kcal: m.kcal }));
   save();
   toast(`${formatKo(d)} ${MEAL_LABEL[meal]}에 기록했어요`);
 }
@@ -1323,5 +1482,9 @@ async function registerSW() {
 // ---------- 시작 ----------
 
 render();
-loadData().then(render);
+loadData().then(() => {
+  render();
+  if (syncInfo.code) syncer.sendNow(); // 앱을 열 때 한 번
+});
+window.addEventListener('online', () => syncer.schedule());
 registerSW();

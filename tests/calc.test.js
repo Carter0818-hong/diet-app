@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bmr, tdee, dailyCalories, waterGoalMl, mealBudgets, latestWeight, bmi, MIN_KCAL } from '../js/calc.js';
+import { bmr, bmrFormula, tdee, dailyCalories, waterGoalMl, mealBudgets, latestWeight, bmi, MIN_KCAL } from '../js/calc.js';
 
 const base = { heightCm: 175, weightKg: 80, age: 30, sex: 'male', activity: 'sedentary', goalKg: 70 };
 
@@ -96,4 +96,19 @@ test('가장 최근 체중', () => {
 
 test('BMI', () => {
   assert.equal(Math.round(bmi(80, 175) * 10) / 10, 26.1);
+});
+
+test('체지방률을 넣으면 Katch-McArdle, 없거나 범위 밖이면 Mifflin-St Jeor', () => {
+  // 가상 값: 80kg, 체지방 25% → 제지방 60kg → 370 + 21.6*60 = 1666
+  assert.equal(bmr({ ...base, bodyFatPct: 25 }), 1666);
+  assert.equal(bmr({ ...base, bodyFatPct: '25' }), 1666);
+  assert.equal(bmrFormula({ ...base, bodyFatPct: 25 }), 'katch');
+  for (const bf of ['', null, undefined, 2, 71, 'x']) {
+    assert.equal(bmr({ ...base, bodyFatPct: bf }), 1748.75, String(bf));
+    assert.equal(bmrFormula({ ...base, bodyFatPct: bf }), 'mifflin');
+  }
+  assert.equal(dailyCalories({ ...base, bodyFatPct: 25 }).bmrFormula, 'katch');
+  assert.equal(dailyCalories(base).bmrFormula, 'mifflin');
+  // 몸무게를 새로 기록하면 같은 체지방률로 다시 계산
+  assert.ok(bmr({ ...base, weightKg: 75, bodyFatPct: 25 }) < bmr({ ...base, bodyFatPct: 25 }));
 });

@@ -7,7 +7,7 @@ import unittest
 from datetime import date, timedelta
 
 from helpers import ROOT, load_menus
-from diet_plan import plan_day
+from diet_plan import plan_day, shopping_list
 
 NODE = shutil.which("node")
 CUSTOM = [
@@ -32,13 +32,22 @@ def cases():
         {"target": 1350, "dislikes": ["두부"], "workdays": [1, 2, 3, 4, 5]},
     ]
     out = [{**c, "date": d} for c in configs for d in days]
-    out.append({"target": 1750, "dislikes": [], "workdays": [1, 2, 3, 4, 5], "date": "2026-12-14", "pinned": {"breakfast": "b07", "dinner": "d05", "snack": "s03"}})
-    out.append({"target": 1750, "dislikes": ["달걀"], "workdays": [1, 2, 3, 4, 5], "date": "2026-12-14", "pinned": {"breakfast": "b02"}})
+    out.append({"target": 1750, "dislikes": [], "workdays": [1, 2, 3, 4, 5], "date": "2026-12-14", "pinned": {"breakfast": "b0007", "dinner": "d0005", "snack": "s0003"}})
+    out.append({"target": 1750, "dislikes": ["달걀"], "workdays": [1, 2, 3, 4, 5], "date": "2026-12-14", "pinned": {"breakfast": "b0002"}})
     out.append({"target": 2000, "dislikes": [], "workdays": [1, 2, 3, 4, 5], "date": "2026-12-15", "pinned": {"dinner": "u:a1"}, "customMenus": CUSTOM})
-    out.append({"target": 2800, "dislikes": [], "workdays": [1, 2, 3, 4, 5], "date": "2026-12-15", "pinned": {"lunch": "lc01", "snack": "s01"}})
-    out.append({"target": 1200, "dislikes": [], "workdays": [1, 2, 3, 4, 5], "date": "2026-12-16", "pinned": {"dinner": "d01", "snack": "s07"}})
+    out.append({"target": 2800, "dislikes": [], "workdays": [1, 2, 3, 4, 5], "date": "2026-12-15", "pinned": {"lunch": "lc0001", "snack": "s0001"}})
+    out.append({"target": 1200, "dislikes": [], "workdays": [1, 2, 3, 4, 5], "date": "2026-12-16", "pinned": {"dinner": "d0001", "snack": "s0007", "breakfast": "b07"}})
     # 빡세게(단백질 위주) 모드
     out += [{**c, "protein": True} for c in out[:: 7]]
+    # 식단 설정: 평일 점심 목표, 평일 아침 고정 끄기·잘못된 값, 두유·요프로 값 고치기
+    prefs = [{"lunchKcal": 400}, {"lunchKcal": 650, "weekdayBreakfast": ""}, {"lunchKcal": "x", "weekdayBreakfast": "zz"},
+             {"weekdayBreakfast": "b0010"}, {"lunchKcal": 1500}]
+    ovs = [{}, {"soymilk": {"kcal": 140, "p": 9}}, {"yopro": {"kcal": "99"}, "soymilk": {"p": "12.34"}}, {"soymilk": {"kcal": -1}, "chicken": {"kcal": 1}}]
+    for i, d in enumerate(days[:60]):
+        out.append({"target": 1500 + 10 * i, "dislikes": [], "workdays": [1, 2, 3, 4, 5], "date": d, "prefs": prefs[i % len(prefs)], "overrides": ovs[i % len(ovs)]})
+    # 연말·월 경계
+    for d in ["2026-12-31", "2027-01-01", "2027-01-02", "2027-01-31", "2027-02-01", "2027-02-28", "2027-03-01"]:
+        out.append({"target": 1910, "dislikes": [], "workdays": [1, 2, 3, 4, 5], "date": d})
     # 권장 1,200~2,800kcal 전 구간 (10kcal 단위)
     out += [{"target": t, "dislikes": [], "workdays": [1, 2, 3, 4, 5], "date": "2027-01-%02d" % (1 + t % 28)} for t in range(1200, 2801, 10)]
     return out
@@ -52,15 +61,20 @@ class ParityTest(unittest.TestCase):
                              capture_output=True, text=True, check=True, cwd=ROOT)
         js = json.loads(res.stdout)
         self.assertEqual(len(js), len(cs))
-        menus = load_menus()
+        cache = {}
         for c, j in zip(cs, js):
-            p = plan_day(c["date"], [*menus, *c.get("customMenus", [])], target=c["target"], dislikes=c["dislikes"],
-                         workdays=c["workdays"], pinned=c.get("pinned"), protein=bool(c.get("protein")))
+            key = json.dumps(c.get("overrides") or {}, sort_keys=True)
+            if key not in cache:
+                cache[key] = load_menus(c.get("overrides") or {})
+            p = plan_day(c["date"], [*cache[key], *c.get("customMenus", [])], target=c["target"], dislikes=c["dislikes"],
+                         workdays=c["workdays"], pinned=c.get("pinned"), protein=bool(c.get("protein")), prefs=c.get("prefs"))
             py = {"date": p["date"], "company": p["company"], "total": p["total"], "left": p["left"], "budgets": p["budgets"],
-                  "meals": {k: m and {"id": m["id"], "portion": m["portion"], "kcal": m["kcal"], "baseKcal": m["baseKcal"],
-                                   "amounts": [it if isinstance(it, str) else [it["amount"], it["kcal"]] for it in m["items"]]}
-                            for k, m in p["meals"].items()}}
-            self.assertEqual(py, j, f"{c}")
+                  "fixedBreakfast": p["fixedBreakfast"],
+                  "meals": {k: m and {"id": m["id"], "name": m["name"], "kcal": m["kcal"], "p": m.get("p"),
+                                   "items": [it if isinstance(it, str) else [it["key"], it["amount"], it["kcal"]] for it in m["items"]]}
+                            for k, m in p["meals"].items()},
+                  "shopping": shopping_list(p)}
+            self.assertEqual(json.loads(json.dumps(py)), j, f"{c}")
         print(f"\n  JS·Python 식단 비교 {len(cs)}건 일치")
 
 
